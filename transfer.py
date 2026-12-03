@@ -17,7 +17,7 @@ log = logging.getLogger("ticket12306.transfer")
 HOST = "https://kyfw.12306.cn"
 TRANSFER_INIT = BASE + "/lcQuery/init"
 DEFAULT_TRANSFER_PATH = "/lcquery/queryG"
-MIN_CROSS_STATION_MIN = 90  # 同城跨站至少预留 90 分钟；用户可设置更高
+MIN_CROSS_STATION_MIN = 90  # 跨站默认预留 90 分钟；控制台可调，降低后自行评估接驳风险
 MAX_WAIT_MIN = 180
 
 SEAT_FIELDS = {
@@ -153,7 +153,8 @@ def _official_plans(client, req, date):
 
 
 def find_transfer_plans(client, req, date, direct_trains=None,
-                        min_transfer=40, max_wait=MAX_WAIT_MIN):
+                        min_transfer=40, cross_min_transfer=MIN_CROSS_STATION_MIN,
+                        max_wait=MAX_WAIT_MIN):
     """返回官网原始组合中符合当前条件的两段方案，不做自行枢纽拼接。"""
     raw_plans = _official_plans(client, req, date)
     client.last_transfer_total = len(raw_plans)
@@ -178,7 +179,7 @@ def find_transfer_plans(client, req, date, direct_trains=None,
         if wait is None:
             continue
         same_station = str(raw.get("same_station")) == "0"
-        required_wait = min_transfer if same_station else max(min_transfer, MIN_CROSS_STATION_MIN)
+        required_wait = min_transfer if same_station else max(min_transfer, cross_min_transfer)
         if not (required_wait <= wait <= max_wait):
             continue
         total = _as_minutes(raw.get("all_lishi_minutes"))

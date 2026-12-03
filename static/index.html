@@ -191,8 +191,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
         </div>
       </div>
       <div class="field" id="minTransferField" hidden>
-        <label for="minTransfer">最短换乘间隔（分钟，同站默认 40；跨站至少 90）</label>
-        <input type="number" id="minTransfer" value="40" min="15" max="180">
+        <div class="row">
+          <div><label for="minTransfer">同站最短换乘（分钟）</label><input type="number" id="minTransfer" value="40" min="15" max="720"></div>
+          <div><label for="crossTransfer">跨站最短换乘（分钟）</label><input type="number" id="crossTransfer" value="90" min="15" max="720"></div>
+        </div>
+        <div class="field"><label for="maxTransfer">最长等待（分钟）</label><input type="number" id="maxTransfer" value="180" min="15" max="1440"></div>
+        <p class="hint">跨站默认 90 分钟；调低后需自行预留市内交通、安检与进站时间。三项都会实际参与查询与抢票筛选。</p>
       </div>
       <div class="field">
         <div class="checks">
@@ -347,6 +351,16 @@ async function refreshStatus() {
       if (s.trip.dates && s.trip.dates[0]) $("tripDate").value = s.trip.dates[0];
       if (s.trip.budget != null) $("budget").value = s.trip.budget;
       if (s.trip.prefer_time) $("preferTime").value = s.trip.prefer_time;
+      if (s.trip.depart_after) $("departAfter").value = s.trip.depart_after;
+      if (s.trip.depart_before) $("departBefore").value = s.trip.depart_before;
+      if (Array.isArray(s.trip.seat_prefs)) {
+        [...$("seatChecks").querySelectorAll("input")].forEach(cb => { cb.checked = s.trip.seat_prefs.includes(cb.value); });
+      }
+      $("transferEnabled").checked = Boolean(s.trip.allow_transfer);
+      $("minTransferField").hidden = !s.trip.allow_transfer;
+      $("minTransfer").value = s.trip.min_transfer != null ? s.trip.min_transfer : 40;
+      $("crossTransfer").value = s.trip.cross_min_transfer != null ? s.trip.cross_min_transfer : 90;
+      $("maxTransfer").value = s.trip.max_wait != null ? s.trip.max_wait : 180;
       if (s.schedule.enabled) { $("scheduleEnabled").checked = true; $("saleTimeField").hidden = false; }
       if (s.schedule.sale_time) $("saleTime").value = s.schedule.sale_time.replace(" ", "T");
       if (s.standby.enabled) { $("standbyEnabled").checked = true; $("deadlineField").hidden = false; }
@@ -404,6 +418,8 @@ async function startQuery(withText) {
     prefer_time: $("preferTime").value, seat_prefs: selectedSeats(),
     transfer: $("transferEnabled").checked,
     min_transfer: Number($("minTransfer").value) || 40,
+    cross_min_transfer: Number($("crossTransfer").value) || 90,
+    max_wait: Number($("maxTransfer").value) || 180,
     air_rail: $("airRailEnabled").checked,
     flight: $("flightEnabled").checked,
     air_rail_min_transfer: Number($("airRailMinTransfer").value) || 150,
@@ -694,6 +710,8 @@ $("grabStartBtn").addEventListener("click", async () => {
       prefer_time: $("preferTime").value, seat_prefs: selectedSeats(),
       allow_transfer: $("transferEnabled").checked,
       min_transfer: Number($("minTransfer").value) || 40,
+      cross_min_transfer: Number($("crossTransfer").value) || 90,
+      max_wait: Number($("maxTransfer").value) || 180,
       allow_air_rail: $("airRailEnabled").checked,
       allow_flight: $("flightEnabled").checked,
     },

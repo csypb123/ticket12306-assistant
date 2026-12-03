@@ -140,8 +140,13 @@ def run_query_job(job_id, cfg, req, date, allow_transfer=False, allow_air_rail=F
         if allow_transfer:
             from transfer import find_transfer_plans
             min_transfer = int(cfg["trip"].get("min_transfer") or 40)
-            log.info("开始计算中转方案（最短换乘间隔 %d 分钟）...", min_transfer)
-            plans = find_transfer_plans(client, req, date, trains, min_transfer=min_transfer)
+            cross_min_transfer = int(cfg["trip"].get("cross_min_transfer") or 90)
+            max_wait = int(cfg["trip"].get("max_wait") or 180)
+            log.info("开始计算中转方案（同站至少 %d，跨站至少 %d，最长等待 %d 分钟）...",
+                     min_transfer, cross_min_transfer, max_wait)
+            plans = find_transfer_plans(client, req, date, trains,
+                                        min_transfer=min_transfer,
+                                        cross_min_transfer=cross_min_transfer, max_wait=max_wait)
             legs = []
             for p in plans:
                 legs.extend([p["leg1"], p["leg2"]])
@@ -423,7 +428,7 @@ def api_query():
     trip = dict(cfg["trip"])
     # 表单覆盖
     for k in ("from", "to", "budget", "depart_after", "depart_before", "prefer_time", "seat_prefs",
-              "min_transfer", "allow_transfer"):
+              "min_transfer", "cross_min_transfer", "max_wait", "allow_transfer"):
         if k in body and body[k] not in (None, ""):
             trip[k] = body[k]
 
@@ -435,6 +440,7 @@ def api_query():
     air["to_code"] = str(body.get("air_rail_to_code") or "").upper()
     if body.get("air_rail_key"):
         air["api_key"] = body["air_rail_key"].strip()
+    cfg["trip"] = trip  # 查询任务必须读取本次表单，而不是保存前的旧中转阈值
     cfg["air_rail"] = air
     save_config(cfg)  # 密钥只写入本机配置，接口响应不回传
 

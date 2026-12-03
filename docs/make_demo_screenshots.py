@@ -20,7 +20,8 @@ STATUS = {
     "passengers": ["演示乘客甲"],
     "trip": {
         "from": "演示出发站", "to": "演示到达站", "dates": ["2027-01-15"],
-        "budget": 1000, "prefer_time": "上午",
+        "budget": 1000, "prefer_time": "上午", "allow_transfer": True,
+        "min_transfer": 40, "cross_min_transfer": 90, "max_wait": 180,
     },
     "schedule": {"enabled": True, "sale_time": "2027-01-10 08:00"},
     "standby": {"enabled": False, "deadline": ""},

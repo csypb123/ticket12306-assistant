@@ -115,11 +115,15 @@ class GrabTests(unittest.TestCase):
 
         client.query.side_effect = query_once
         cfg = cfg_for()
+        cfg["trip"].update(min_transfer=15, cross_min_transfer=80, max_wait=300)
         cfg["grab_modes"] = {"direct": False, "transfer": True, "air_rail": False}
         req = Requirement(from_station="北京", to_station="上海", seat_prefs=["二等座"])
         with patch("transfer.find_transfer_plans", return_value=[]) as find_transfer:
             run_grab(cfg, req, stop_event=stop)
         find_transfer.assert_called_once()
+        self.assertEqual(find_transfer.call_args.kwargs["min_transfer"], 15)
+        self.assertEqual(find_transfer.call_args.kwargs["cross_min_transfer"], 80)
+        self.assertEqual(find_transfer.call_args.kwargs["max_wait"], 300)
         client.query_prices.assert_not_called()
         order_class.return_value.place_order.assert_not_called()
 

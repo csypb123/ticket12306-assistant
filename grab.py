@@ -343,7 +343,9 @@ def run_grab(cfg, req, stop_event=None):
                         log.info("刷新 %s 火车中转方案...", date)
                         plans = __import__("transfer").find_transfer_plans(
                             client, req, date, trains,
-                            min_transfer=int(cfg["trip"].get("min_transfer") or 40))
+                            min_transfer=int(cfg["trip"].get("min_transfer") or 40),
+                            cross_min_transfer=int(cfg["trip"].get("cross_min_transfer") or 90),
+                            max_wait=int(cfg["trip"].get("max_wait") or 180))
                         cached_plans = _transfer_prices(client, req, plans)
                         transfer_cache[date] = (time.time(), cached_plans)
                     except Exception as exc:

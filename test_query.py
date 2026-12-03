@@ -43,15 +43,23 @@ class QueryDateTests(unittest.TestCase):
 
         date = datetime.date.today().isoformat()
         body = {"from": "沈阳", "to": "台州", "date": date, "seat_prefs": ["二等座"],
-                "transfer": False, "air_rail": False, "flight": True}
-        cfg = {"trip": {}, "air_rail": {"api_key": "test"}, "llm": {}}
+                "transfer": False, "air_rail": False, "flight": True, "min_transfer": 15,
+                "cross_min_transfer": 80, "max_wait": 300}
+        cfg = {"trip": {"min_transfer": 40}, "air_rail": {"api_key": "test"}, "llm": {}}
         with patch.object(server, "load_config", return_value=cfg), \
                 patch.object(server, "save_config") as save, patch.object(server.threading, "Thread") as thread:
             response = server.app.test_client().post("/api/query", json=body)
         self.assertEqual(response.status_code, 200)
         args = thread.call_args.kwargs["args"]
         self.assertEqual(args[-3:], (False, False, True))
-        self.assertTrue(save.call_args.args[0]["air_rail"]["flight_enabled"])
+        saved = save.call_args.args[0]
+        self.assertTrue(saved["air_rail"]["flight_enabled"])
+        self.assertEqual(saved["trip"]["min_transfer"], 15)
+        self.assertEqual(saved["trip"]["cross_min_transfer"], 80)
+        self.assertEqual(saved["trip"]["max_wait"], 300)
+        self.assertEqual(args[1]["trip"]["min_transfer"], 15)
+        self.assertEqual(args[1]["trip"]["cross_min_transfer"], 80)
+        self.assertEqual(args[1]["trip"]["max_wait"], 300)
 
     def test_price_cache_distinguishes_segments_of_same_train(self):
         client = object.__new__(QueryClient)

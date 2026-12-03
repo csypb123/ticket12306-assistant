@@ -12,7 +12,9 @@ trip:
   exclude_codes: []
   max_duration: 0             # 分钟，0 为不限
   allow_transfer: false       # 旧版兼容字段；控制台以独立抢票开关为准
-  min_transfer: 40              # 同站阈值；同城跨站至少 90 分钟，取两者较高值
+  min_transfer: 40              # 同站最短换乘（分钟），控制台可调
+  cross_min_transfer: 90        # 跨站最短换乘；调低后需自行预留接驳、安检时间
+  max_wait: 180                 # 中转最长等待（分钟）
   transfer_refresh_seconds: 120
   allow_air_rail: false       # 旧版兼容字段；空铁永远只作第三方参考
 

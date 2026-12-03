@@ -82,6 +82,19 @@ class OfficialTransferTests(unittest.TestCase):
         self.assertEqual(plans[1]["leg1"].to_station, "济南西")
         self.assertEqual(plans[1]["leg2"].from_station, "济南")
 
+    def test_custom_cross_station_minimum_and_maximum_wait(self):
+        plans_raw = [raw_plan(1, wait=79, same_station="1"),
+                     raw_plan(2, wait=80, same_station="1"),
+                     raw_plan(3, wait=181, same_station="1")]
+        req = Requirement(from_station="沈阳", to_station="台州", seat_prefs=["二等座"])
+        plans = find_transfer_plans(client_for_pages([plans_raw]), req, "2026-12-15", [],
+                                    min_transfer=15, cross_min_transfer=80, max_wait=180)
+        self.assertEqual([p["leg1"].code for p in plans], ["TEST2A"])
+
+        plans = find_transfer_plans(client_for_pages([plans_raw]), req, "2026-12-15", [],
+                                    min_transfer=15, cross_min_transfer=80, max_wait=300)
+        self.assertEqual([p["leg1"].code for p in plans], ["TEST2A", "TEST3A"])
+
     def test_second_leg_uses_actual_middle_date(self):
         client = client_for_pages([[raw_plan(1, middle_date="2026-12-16")]])
         req = Requirement(from_station="沈阳", to_station="台州", seat_prefs=["二等座"])
