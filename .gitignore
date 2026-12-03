@@ -1,0 +1,28 @@
+# 本机环境与缓存
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 真实配置、密钥与登录态：绝不上传
+config.yaml
+storage_state.json
+*.log
+.env
+.env.*
+
+# 临时诊断、浏览器验证与演示运行产物
+_diagnose_*
+_probe_*
+_verify_*
+_check_*
+_demo_server*
+playwright-report/
+test-results/
+
+# 操作系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

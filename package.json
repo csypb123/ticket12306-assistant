@@ -1,0 +1,9 @@
+{
+  "name": "ticket12306-console",
+  "version": "1.0.0",
+  "private": true,
+  "description": "12306 抢票助手本地 Web 控制台",
+  "scripts": {
+    "dev": ".venv\\Scripts\\python.exe server.py"
+  }
+}

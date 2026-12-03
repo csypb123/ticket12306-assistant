@@ -1,0 +1,743 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>12306 抢票控制台</title>
+<style>
+:root {
+  --bg: oklch(0.972 0.003 250);
+  --panel: oklch(0.99 0.002 250);
+  --ink: oklch(0.24 0.02 250);
+  --ink-2: oklch(0.42 0.02 250);
+  --line: oklch(0.89 0.008 250);
+  --accent: oklch(0.48 0.13 250);
+  --accent-ink: oklch(0.99 0.002 250);
+  --accent-soft: oklch(0.94 0.03 250);
+  --ok: oklch(0.5 0.13 155);
+  --ok-soft: oklch(0.94 0.04 155);
+  --warn: oklch(0.55 0.15 60);
+  --err: oklch(0.5 0.16 25);
+  --radius: 10px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { font-size: 16px; }
+body {
+  margin: 0; min-height: 100dvh; background: var(--bg); color: var(--ink);
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  line-height: 1.6;
+}
+.topbar {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; z-index: 10;
+}
+.topbar h1 { font-size: 1.1rem; margin: 0; font-weight: 700; letter-spacing: 0.02em; }
+.topbar .spacer { flex: 1; }
+.badge {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem;
+  padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--ink-2);
+}
+.badge .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-2); }
+.badge.on .dot { background: var(--ok); }
+.badge.off .dot { background: var(--err); }
+.layout {
+  display: grid; grid-template-columns: 360px 1fr; gap: 20px;
+  max-width: 1440px; margin: 0 auto; padding: 20px 24px 40px;
+}
+.panel {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 18px;
+}
+.panel h2 {
+  font-size: 0.95rem; margin: 0 0 12px; font-weight: 700;
+  display: flex; align-items: center; gap: 8px;
+}
+.panel h2 svg { color: var(--accent); }
+.stack { display: grid; gap: 20px; align-content: start; }
+.field { margin-bottom: 12px; }
+.field label { display: block; font-size: 0.82rem; color: var(--ink-2); margin-bottom: 4px; }
+input[type=text], input[type=password], input[type=date], input[type=number], input[type=time],
+input[type=datetime-local], textarea, select {
+  width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); color: var(--ink); font: inherit; font-size: 0.9rem;
+}
+textarea { resize: vertical; min-height: 64px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.checks { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.checks label {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 0.85rem;
+  cursor: pointer; min-height: 32px;
+}
+.checks input { accent-color: var(--accent); width: 16px; height: 16px; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 9px 18px; border-radius: 6px; border: 1px solid transparent;
+  font: inherit; font-size: 0.9rem; font-weight: 600; cursor: pointer;
+  background: var(--accent); color: var(--accent-ink);
+  transition: filter 150ms ease-out, transform 100ms ease-out;
+  min-height: 40px;
+}
+.btn:hover { filter: brightness(1.08); }
+.btn:active { transform: scale(0.97); }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn.secondary { background: var(--panel); color: var(--ink); border-color: var(--line); }
+.btn.danger { background: var(--err); }
+.btn.block { width: 100%; }
+.hint { font-size: 0.78rem; color: var(--ink-2); margin: 8px 0 0; }
+.hint a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.hint a:hover { filter: brightness(1.12); }
+.section-title { margin: 12px 0 2px; font-weight: 600; color: var(--ink); }
+.warning { padding: 10px 12px; border: 1px solid var(--warn); border-radius: 6px; color: var(--ink); background: var(--bg); font-size: 0.85rem; }
+.results { display: grid; gap: 10px; }
+.train {
+  border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px;
+  display: grid; grid-template-columns: auto 1fr auto; gap: 4px 16px; align-items: center;
+  background: var(--panel);
+}
+.train .code { font-weight: 700; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.train .route { color: var(--ink-2); font-size: 0.85rem; }
+.train .times { font-size: 1.05rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+.train .times span { color: var(--ink-2); font-weight: 400; font-size: 0.85rem; }
+.train .meta { font-size: 0.8rem; color: var(--ink-2); }
+.train .ignore-btn {
+  grid-column: 1 / -1; justify-self: end; min-height: 32px;
+  padding: 5px 12px; font-size: 0.78rem;
+}
+.score {
+  font-weight: 700; color: var(--accent); font-size: 1rem;
+  font-variant-numeric: tabular-nums; text-align: right;
+}
+.score small { display: block; font-weight: 400; color: var(--ink-2); font-size: 0.72rem; }
+.seat-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  font-size: 0.76rem; padding: 2px 8px; border-radius: 4px;
+  background: var(--ok-soft); color: var(--ok); font-variant-numeric: tabular-nums;
+}
+.chip.price { background: var(--accent-soft); color: var(--accent); }
+.empty { color: var(--ink-2); font-size: 0.88rem; padding: 24px 0; text-align: center; }
+.logbox {
+  background: oklch(0.22 0.02 250); color: oklch(0.88 0.02 250);
+  border-radius: 8px; padding: 12px; height: 320px; overflow-y: auto;
+  font-family: Consolas, "Courier New", monospace; font-size: 0.78rem; line-height: 1.7;
+}
+.logbox div { white-space: pre-wrap; word-break: break-all; }
+.logbox .ERROR { color: oklch(0.75 0.15 25); }
+.logbox .WARNING { color: oklch(0.8 0.12 85); }
+.spinner {
+  width: 14px; height: 14px; border: 2px solid currentColor; border-top-color: transparent;
+  border-radius: 50%; display: inline-block; animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+  .btn { transition: none; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <h1>12306 抢票控制台</h1>
+  <span class="badge" id="loginBadge"><span class="dot"></span><span id="loginText">登录状态检查中</span></span>
+  <button class="btn secondary" id="loginBtn">扫码登录</button>
+  <span class="spacer"></span>
+  <span class="badge off" id="grabBadge"><span class="dot"></span><span id="grabText">未在抢票</span></span>
+</header>
+
+<main class="layout">
+  <div class="stack">
+    <section class="panel">
+      <h2><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>智能需求</h2>
+      <div class="field">
+        <textarea id="askText" placeholder="例：12月15日北京到上海，预算600以内，二等座优先，尽量上午走"></textarea>
+      </div>
+      <button class="btn secondary block" id="askBtn">解析需求并查询</button>
+      <p class="hint">自然语言会覆盖下方表单中的对应项。</p>
+    </section>
+
+    <section class="panel">
+      <h2><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v16"/></svg>行程条件</h2>
+      <div class="row">
+        <div class="field"><label for="fromStation">出发地</label><input type="text" id="fromStation" value="北京"></div>
+        <div class="field"><label for="toStation">目的地</label><input type="text" id="toStation" value="上海"></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="tripDate">乘车日期</label><input type="date" id="tripDate"></div>
+        <div class="field"><label for="budget">预算上限（元，0 不限）</label><input type="number" id="budget" value="600" min="0"></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="departAfter">最早出发</label><input type="time" id="departAfter"></div>
+        <div class="field"><label for="departBefore">最晚出发</label><input type="time" id="departBefore"></div>
+      </div>
+      <div class="field">
+        <label for="preferTime">时间偏好（软条件）</label>
+        <select id="preferTime">
+          <option value="">不限</option><option>早上</option><option>上午</option>
+          <option>中午</option><option>下午</option><option>晚上</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>席别偏好（勾选顺序即优先级）</label>
+        <div class="checks" id="seatChecks"></div>
+      </div>
+      <div class="field">
+        <div class="checks">
+          <label><input type="checkbox" id="transferEnabled">包含中转方案（直达无票时尤其有用）</label>
+        </div>
+      </div>
+      <div class="field" id="minTransferField" hidden>
+        <label for="minTransfer">最短换乘间隔（分钟，同站默认 40；跨站至少 90）</label>
+        <input type="number" id="minTransfer" value="40" min="15" max="180">
+      </div>
+      <div class="field">
+        <div class="checks">
+          <label><input type="checkbox" id="airRailEnabled">包含空铁联运（航班＋火车）</label>
+          <label><input type="checkbox" id="flightEnabled">包含纯机票（直飞）</label>
+        </div>
+        <p class="hint">官方火车直达与中转统一评分；空铁和纯机票分别在各自集合内排序，均不与官方火车混排。</p>
+      </div>
+      <div id="airRailFields" hidden>
+        <div class="field">
+          <label for="airRailKey">飞常准 API Key（空铁与机票共用，仅保存到本机）</label>
+          <input type="password" id="airRailKey" autocomplete="off" placeholder="注册后在 API Keys 页面创建">
+          <p class="hint"><a href="https://ai.variflight.com/keys" target="_blank" rel="noopener noreferrer">申请飞常准密钥</a>；空铁每次 25 积分，纯机票每次调用航班 50 积分／页＋报价 25 积分。抢票时默认每 5 分钟最多刷新一次。</p>
+        </div>
+        <div class="row">
+          <div class="field"><label for="airRailFromCode">出发城市 IATA 码（可留空自动识别）</label><input type="text" id="airRailFromCode" maxlength="3" placeholder="如 SHE"></div>
+          <div class="field"><label for="airRailToCode">到达城市 IATA 码（可留空自动识别）</label><input type="text" id="airRailToCode" maxlength="3" placeholder="如 HYN"></div>
+        </div>
+        <div id="airRailOnlyFields">
+          <div class="field">
+            <label for="airRailMinTransfer">空铁最短衔接（分钟，默认 150）</label>
+            <input type="number" id="airRailMinTransfer" value="150" min="90" max="720">
+          </div>
+          <p class="hint">空铁未核验 12306 是否可售；只有 App 中存在完全相同的组合时才可继续人工核对，脚本不会购买任何一段。</p>
+        </div>
+        <p class="hint" id="flightQueryNotice" hidden>纯机票是第三方直飞航班与报价参考。票面价、机建和燃油分别展示；库存与最终费用须在航司或销售平台复核，脚本不会购买机票。</p>
+      </div>
+      <button class="btn block" id="queryBtn">查询并推荐方案</button>
+      <p class="hint" id="queryHint"></p>
+    </section>
+
+    <section class="panel">
+      <h2><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 3v18M5 3h13l-3 5 3 5H5"/></svg>抢票任务</h2>
+      <div class="field">
+        <label>抢票与参考监控类型（至少选择一种）</label>
+        <div class="checks">
+          <label><input type="checkbox" id="grabDirectEnabled" checked>直达（自动下单）</label>
+          <label><input type="checkbox" id="grabTransferEnabled">火车中转（自动下单）</label>
+          <label><input type="checkbox" id="grabAirRailEnabled">空铁联运（第三方参考，仅通知）</label>
+          <label><input type="checkbox" id="grabFlightEnabled">纯机票（第三方参考，仅通知）</label>
+        </div>
+        <p class="hint">这里只控制抢票行为；上方开关只控制查询展示。直达与火车中转按综合评分依次尝试；空铁与纯机票只发送第三方参考通知，均不自动下单。只开第三方参考时不需要登录或选择乘车人。</p>
+      </div>
+      <div class="field" id="ignoredField" hidden>
+        <button class="btn secondary block" id="restoreIgnoredBtn" type="button">恢复全部忽略方案</button>
+        <p class="hint" id="ignoredHint"></p>
+      </div>
+      <div class="field">
+        <label>本次乘车人（从 12306 账号联系人中勾选）</label>
+        <div class="checks" id="passengerChecks"></div>
+        <button class="btn secondary block" id="syncPassengersBtn" type="button">同步 12306 联系人</button>
+        <p class="hint" id="passengerHint">同步只读取并保存联系人姓名，不保存证件号；同步后仍需手动勾选本次乘车人。</p>
+      </div>
+      <div class="field">
+        <div class="checks">
+          <label><input type="checkbox" id="scheduleEnabled">春运预约模式（到起售时间自动开抢）</label>
+        </div>
+      </div>
+      <div class="field" id="saleTimeField" hidden>
+        <label for="saleTime">起售时间（在 12306 App 查出发站起售时间）</label>
+        <input type="datetime-local" id="saleTime">
+      </div>
+      <div class="field">
+        <div class="checks">
+          <label><input type="checkbox" id="standbyEnabled">抢不到自动转官方候补</label>
+        </div>
+      </div>
+      <div class="field" id="deadlineField" hidden>
+        <label for="deadline">抢票截止时间（到点无票则转候补）</label>
+        <input type="datetime-local" id="deadline">
+      </div>
+      <button class="btn block" id="grabStartBtn">开始抢票</button>
+      <button class="btn danger block" id="grabStopBtn" hidden>停止抢票</button>
+      <p class="hint">出票后脚本停在支付前一步，需你在 30 分钟内手动支付。下单触发验证码时会通知你人工处理。</p>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="panel">
+      <h2><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>推荐方案</h2>
+      <div class="results" id="results"><div class="empty">还没有查询结果，先在左侧发起查询</div></div>
+    </section>
+    <section class="panel">
+      <h2><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg>运行日志</h2>
+      <div class="logbox" id="logbox" aria-live="polite"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const SEATS = ["二等座", "一等座", "商务座", "硬卧", "软卧", "硬座", "无座"];
+let logSeq = 0, grabbing = false, querying = false, hasAirRailKey = false;
+
+SEATS.forEach((s, i) => {
+  const label = document.createElement("label");
+  const cb = document.createElement("input");
+  cb.type = "checkbox"; cb.value = s; cb.checked = i < 2;
+  label.appendChild(cb); label.appendChild(document.createTextNode(s));
+  $("seatChecks").appendChild(label);
+});
+function selectedSeats() {
+  return [...$("seatChecks").querySelectorAll("input:checked")].map(x => x.value);
+}
+const tomorrow = new Date(Date.now() + 86400000);
+$("tripDate").value = tomorrow.toISOString().slice(0, 10);
+
+// ---------- 状态轮询 ----------
+async function refreshStatus() {
+  try {
+    const r = await fetch("/api/status");
+    const s = await r.json();
+    $("loginText").textContent = s.login_running ? "等待扫码中…" :
+      s.logged_in ? "已登录（登录态有效）" : "未登录";
+    $("loginBadge").className = "badge " + (s.logged_in ? "on" : "off");
+    $("loginBtn").disabled = s.login_running;
+    $("grabText").textContent = s.grabbing ? "抢票进行中" : "未在抢票";
+    $("grabBadge").className = "badge " + (s.grabbing ? "on" : "off");
+    grabbing = s.grabbing;
+    $("grabStartBtn").hidden = s.grabbing;
+    $("grabStopBtn").hidden = !s.grabbing;
+    const ignoredCount = Number(s.ignored_count) || 0;
+    $("ignoredField").hidden = ignoredCount === 0;
+    $("ignoredHint").textContent = ignoredCount ?
+      `已忽略 ${ignoredCount} 个具体方案。恢复后重新查询即可显示，抢票前请确认。` : "";
+    const selected = Array.isArray(s.passengers) ? s.passengers : [];
+    const contacts = Array.isArray(s.contacts) && s.contacts.length ? s.contacts : selected;
+    // 同时比较联系人和已选列表；用户仅切换复选框时不会被 5 秒轮询覆盖。
+    const names = JSON.stringify([contacts, selected]);
+    if ($("passengerChecks").dataset.names !== names) {
+      $("passengerChecks").dataset.names = names;
+      $("passengerChecks").innerHTML = "";
+      contacts.forEach(n => {
+        const label = document.createElement("label");
+        const cb = document.createElement("input");
+        cb.type = "checkbox"; cb.value = n; cb.checked = selected.includes(n);
+        label.appendChild(cb); label.appendChild(document.createTextNode(n));
+        $("passengerChecks").appendChild(label);
+      });
+      if (!contacts.length) {
+        const empty = document.createElement("span");
+        empty.className = "hint";
+        empty.textContent = "尚未读取联系人，请登录后点击下方同步按钮";
+        $("passengerChecks").appendChild(empty);
+      }
+    }
+    if (s.air_rail) hasAirRailKey = s.air_rail.has_key;
+    if (!refreshStatus.filled) {
+      refreshStatus.filled = true;
+      if (s.trip.from) $("fromStation").value = s.trip.from;
+      if (s.trip.to) $("toStation").value = s.trip.to;
+      if (s.trip.dates && s.trip.dates[0]) $("tripDate").value = s.trip.dates[0];
+      if (s.trip.budget != null) $("budget").value = s.trip.budget;
+      if (s.trip.prefer_time) $("preferTime").value = s.trip.prefer_time;
+      if (s.schedule.enabled) { $("scheduleEnabled").checked = true; $("saleTimeField").hidden = false; }
+      if (s.schedule.sale_time) $("saleTime").value = s.schedule.sale_time.replace(" ", "T");
+      if (s.standby.enabled) { $("standbyEnabled").checked = true; $("deadlineField").hidden = false; }
+      if (s.standby.deadline) $("deadline").value = s.standby.deadline.replace(" ", "T");
+      if (s.grab_modes) {
+        $("grabDirectEnabled").checked = s.grab_modes.direct;
+        $("grabTransferEnabled").checked = s.grab_modes.transfer;
+        $("grabAirRailEnabled").checked = s.grab_modes.air_rail;
+        $("grabFlightEnabled").checked = Boolean(s.grab_modes.flight);
+      }
+      if (s.air_rail) {
+        $("airRailEnabled").checked = s.air_rail.enabled;
+        $("flightEnabled").checked = Boolean(s.air_rail.flight_enabled);
+        updateThirdPartyFields();
+        $("airRailMinTransfer").value = s.air_rail.min_transfer;
+        $("airRailFromCode").value = s.air_rail.from_code;
+        $("airRailToCode").value = s.air_rail.to_code;
+      }
+      $("airRailKey").placeholder = hasAirRailKey ? "已保存，留空保持不变" : "注册后在 API Keys 页面创建";
+    }
+  } catch (e) { /* 服务未就绪时下轮重试 */ }
+}
+
+// ---------- 日志轮询 ----------
+async function refreshLogs() {
+  try {
+    const r = await fetch("/api/logs?since=" + logSeq);
+    const d = await r.json();
+    const box = $("logbox");
+    const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+    d.lines.forEach(l => {
+      const div = document.createElement("div");
+      div.textContent = l.text;
+      if (l.text.includes(" ERROR ")) div.className = "ERROR";
+      if (l.text.includes(" WARNING ")) div.className = "WARNING";
+      box.appendChild(div);
+    });
+    if (d.lines.length && atBottom) box.scrollTop = box.scrollHeight;
+    logSeq = d.next;
+  } catch (e) {}
+}
+
+// ---------- 查询 ----------
+async function startQuery(withText) {
+  if (querying) return;
+  querying = true;
+  const btns = [$("queryBtn"), $("askBtn")];
+  btns.forEach(b => { b.disabled = true; });
+  $("queryHint").textContent = "正在并行查询火车、票价和已启用的第三方参考…";
+  $("results").innerHTML = '<div class="empty"><span class="spinner"></span> 正在查询，官方火车、空铁与纯机票分组处理…</div>';
+  const body = {
+    from: $("fromStation").value.trim(), to: $("toStation").value.trim(),
+    date: $("tripDate").value, budget: Number($("budget").value) || 0,
+    depart_after: $("departAfter").value, depart_before: $("departBefore").value,
+    prefer_time: $("preferTime").value, seat_prefs: selectedSeats(),
+    transfer: $("transferEnabled").checked,
+    min_transfer: Number($("minTransfer").value) || 40,
+    air_rail: $("airRailEnabled").checked,
+    flight: $("flightEnabled").checked,
+    air_rail_min_transfer: Number($("airRailMinTransfer").value) || 150,
+    air_rail_from_code: $("airRailFromCode").value.trim().toUpperCase(),
+    air_rail_to_code: $("airRailToCode").value.trim().toUpperCase(),
+  };
+  const key = $("airRailKey").value.trim();
+  if (key) body.air_rail_key = key;
+  if (withText) body.text = $("askText").value.trim();
+  try {
+    const r = await fetch("/api/query", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "查询请求失败");
+    if (key) { $("airRailKey").value = ""; hasAirRailKey = true; $("airRailKey").placeholder = "已保存，留空保持不变"; }
+    pollJob(d.job_id);
+  } catch (e) {
+    $("results").textContent = e.message;
+    querying = false;
+    btns.forEach(b => { b.disabled = false; });
+    $("queryHint").textContent = "";
+  }
+}
+async function pollJob(jobId) {
+  try {
+    const r = await fetch("/api/job/" + jobId);
+    const job = await r.json();
+    if (job.status === "done") {
+      renderResults(job);
+      querying = false;
+      $("queryBtn").disabled = $("askBtn").disabled = false;
+      const airCount = (job.air_rail || []).length;
+      const flightCount = (job.flights || []).length;
+      $("queryHint").textContent = `直达 ${job.results.length}，火车中转 ${(job.transfers || []).length}；官方火车统一评分` +
+        (airCount ? `；空铁参考 ${airCount}` : "") + (flightCount ? `；纯机票参考 ${flightCount}` : "") +
+        ((airCount || flightCount) ? "（第三方均不参与官方火车排名）" : "");
+    } else if (job.status === "error") {
+      $("results").textContent = "查询失败：" + (job.error || "未知错误");
+      querying = false;
+      $("queryBtn").disabled = $("askBtn").disabled = false;
+      $("queryHint").textContent = "";
+    } else {
+      setTimeout(() => pollJob(jobId), 1500);
+    }
+  } catch (e) {
+    setTimeout(() => pollJob(jobId), 2000);
+  }
+}
+function fmtMin(m) { return Math.floor(m / 60) + "小时" + (m % 60) + "分"; }
+function sectionTitle(box, text) {
+  const title = document.createElement("div");
+  title.className = "hint section-title";
+  title.textContent = text;
+  box.appendChild(title);
+}
+function addIgnoreButton(card, optionId) {
+  if (!optionId) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn secondary ignore-btn";
+  button.textContent = "忽略此方案";
+  button.addEventListener("click", async () => {
+    if (!confirm("忽略这个日期和具体组合？它将不再进入查询结果或抢票候选，可在抢票任务中恢复全部忽略方案。")) return;
+    button.disabled = true;
+    try {
+      const r = await fetch("/api/options/ignore", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({option_id: optionId}),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || "忽略失败");
+      card.remove();
+      await refreshStatus();
+    } catch (e) {
+      alert(e.message);
+      button.disabled = false;
+    }
+  });
+  card.appendChild(button);
+}
+function renderTransfers(box, transfers, total = 0) {
+  if (!transfers || !transfers.length) return;
+  sectionTitle(box, `12306 官网中转（原始 ${total || transfers.length} 个，当前条件保留 ${transfers.length} 个，可自动下单）：`);
+  transfers.forEach(p => {
+    const card = document.createElement("div");
+    card.className = "train";
+    const priceText = p.total_price !== null ? "合计 ¥" + p.total_price.toFixed(1) : "票价以 12306 为准";
+    const transferType = p.same_station ? "同站换乘" : "同城跨站换乘";
+    card.innerHTML = `
+      <div><div class="code"></div><div class="route"></div></div>
+      <div><div class="times"></div><div class="meta"></div></div>
+      <div class="score">${p.score}<small>${fmtMin(p.total)}</small></div>
+      <div class="seat-chips"><span class="chip">${transferType}</span><span class="chip">换乘等待 ${p.wait} 分钟</span><span class="chip price">${priceText}</span></div>`;
+    card.querySelector(".code").textContent = p.leg1.code + " + " + p.leg2.code;
+    card.querySelector(".route").textContent = p.leg1.from + " → " + p.leg1.to + " / " + p.leg2.from + " → " + p.leg2.to;
+    card.querySelector(".times").textContent = p.leg1.start + " 出发 → " + p.leg2.arrive + " 到达";
+    card.querySelector(".meta").textContent =
+      `第1程 ${p.leg1.code} ${p.leg1.start}-${p.leg1.arrive} ${p.leg1.seat}；` +
+      `第2程 ${p.leg2.code} ${p.leg2.start}-${p.leg2.arrive} ${p.leg2.seat}`;
+    addIgnoreButton(card, p.option_id);
+    box.appendChild(card);
+  });
+}
+function renderAirRail(box, plans, error) {
+  if (error) {
+    const warning = document.createElement("div");
+    warning.className = "warning";
+    warning.textContent = "空铁查询：" + error;
+    box.appendChild(warning);
+  }
+  if (!plans || !plans.length) return;
+  sectionTitle(box, `第三方空铁参考（${plans.length} 个，未核验 12306 可售，不会自动下单）：`);
+  const notice = document.createElement("div");
+  notice.className = "warning";
+  notice.textContent = "以下来自飞常准 Tripmatch，不代表铁路 12306 出售相同联程产品，也不参与官方火车最优排名。请先在 12306 App 找到完全相同的日期、航班和车次；查不到就直接忽略，不要分开购买任何一段。";
+  box.appendChild(notice);
+  plans.forEach(p => {
+    const card = document.createElement("div");
+    card.className = "train";
+    const priceText = p.total_price !== null ? "第三方参考合计 ¥" + p.total_price.toFixed(1) : "合计价格需人工复核";
+    card.innerHTML = `
+      <div><div class="code"></div><div class="route"></div></div>
+      <div><div class="times"></div><div class="meta"></div></div>
+      <div class="score">参考方案<small>内部参考分 ${p.reference_score} · ${fmtMin(p.total)}</small></div>
+      <div class="seat-chips"><span class="chip">未核验 12306 可售</span><span class="chip">衔接 ${p.waits.join(" / ")} 分钟</span><span class="chip price">${priceText}</span></div>`;
+    card.querySelector(".code").textContent = p.legs.map(l => l.code).join(" + ");
+    card.querySelector(".route").textContent = (p.from || "出发地") + " → " + (p.to || "目的地");
+    card.querySelector(".times").textContent = p.start + " 出发 → " + p.arrive + " 到达";
+    card.querySelector(".meta").textContent = p.legs.map((l, i) =>
+      `第${i + 1}程${l.kind === "flight" ? "航班" : "火车"} ${l.code} ${l.start_text}-${l.arrive_text} ${l.from}→${l.to}${l.seat ? " " + l.seat : ""}`
+    ).join("；");
+    addIgnoreButton(card, p.option_id);
+    box.appendChild(card);
+  });
+}
+function renderFlights(box, plans, error) {
+  if (error) {
+    const warning = document.createElement("div");
+    warning.className = "warning";
+    warning.textContent = "纯机票查询：" + error;
+    box.appendChild(warning);
+  }
+  if (!plans || !plans.length) return;
+  sectionTitle(box, `第三方纯机票参考（${plans.length} 个直飞航班，不会自动下单）：`);
+  const notice = document.createElement("div");
+  notice.className = "warning";
+  notice.textContent = "以下来自飞常准，不含中转联程机票。票价、机建燃油和剩余座位只是查询时参考，不构成锁座或出票保证；请按相同日期与航班号到航司或合规销售平台复核。";
+  box.appendChild(notice);
+  plans.forEach(p => {
+    const card = document.createElement("div");
+    card.className = "train";
+    const chips = [];
+    if (p.cabin) chips.push(`${p.cabin} ${p.cabin_code || ""}`.trim());
+    if (p.reference_available) chips.push(`第三方余票 ${p.seat_num}`);
+    else chips.push("暂无可售舱位或库存待复核");
+    if (p.stop) chips.push(`含经停 ${p.stop_city || "（城市待复核）"}`);
+    card.innerHTML = `
+      <div><div class="code"></div><div class="route"></div></div>
+      <div><div class="times"></div><div class="meta"></div></div>
+      <div class="score">机票参考<small>内部参考分 ${p.reference_score} · ${fmtMin(p.total)}</small></div>
+      <div class="seat-chips"></div>`;
+    card.querySelector(".code").textContent = p.flight_no + (p.airline ? ` · ${p.airline}` : "");
+    card.querySelector(".route").textContent = `${p.from || p.from_code} → ${p.to || p.to_code}`;
+    card.querySelector(".times").textContent = `${p.start} 起飞 → ${p.arrive} 到达`;
+    const priceParts = [];
+    if (p.base_price !== null) priceParts.push(`票面 ¥${p.base_price}`);
+    if (p.tax !== null) priceParts.push(`机建 ¥${p.tax}`);
+    if (p.oil_fee !== null) priceParts.push(`燃油 ¥${p.oil_fee}`);
+    if (p.total_price !== null) priceParts.push(`参考合计 ¥${p.total_price}`);
+    else priceParts.push("合计待复核");
+    card.querySelector(".meta").textContent = priceParts.join("＋") + "；实际总价、行李和退改规则以销售页为准";
+    const chipBox = card.querySelector(".seat-chips");
+    chips.forEach(text => {
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      chip.textContent = text;
+      chipBox.appendChild(chip);
+    });
+    if (p.total_price !== null) {
+      const price = document.createElement("span");
+      price.className = "chip price";
+      price.textContent = `含税费参考 ¥${p.total_price}`;
+      chipBox.appendChild(price);
+    }
+    addIgnoreButton(card, p.option_id);
+    box.appendChild(card);
+  });
+}
+function renderResults(job) {
+  const box = $("results");
+  box.innerHTML = "";
+  if (!job.results.length && !(job.transfers || []).length && !(job.air_rail || []).length &&
+      !(job.flights || []).length && !job.transfer_budget_filtered) {
+    box.innerHTML = '<div class="empty">无符合条件的方案（可能无票、预算不足或衔接时间不足）</div>';
+  }
+  if (job.transfer_budget_filtered) {
+    const warning = document.createElement("div");
+    warning.className = "warning";
+    warning.textContent = `有 ${job.transfer_budget_filtered} 个中转方案符合时间与席别，但最低合计 ¥${job.transfer_min_price.toFixed(1)}，超出当前预算；调高预算后可查看。`;
+    box.appendChild(warning);
+  }
+  if (job.results.length) sectionTitle(box, `火车直达（${job.results.length} 个，可自动下单）：`);
+  job.results.slice(0, 20).forEach(t => {
+    const card = document.createElement("div");
+    card.className = "train";
+    const chips = [];
+    Object.entries(t.seats).forEach(([s, v]) => {
+      if (v.available) chips.push(`<span class="chip">${s} ${v.num === null ? "有票" : v.num + "张"}</span>`);
+    });
+    Object.entries(t.prices).forEach(([s, p]) => chips.push(`<span class="chip price">${s} ¥${p}</span>`));
+    card.innerHTML = `
+      <div><div class="code"></div><div class="route"></div></div>
+      <div><div class="times"></div><div class="meta"></div></div>
+      <div class="score">${t.score}<small>综合评分</small></div>
+      <div class="seat-chips">${chips.join("")}</div>`;
+    card.querySelector(".code").textContent = t.code;
+    card.querySelector(".route").textContent = t.from + " → " + t.to;
+    const times = card.querySelector(".times");
+    times.textContent = t.start + " → " + t.arrive + " ";
+    const dur = document.createElement("span");
+    dur.textContent = "历时 " + t.duration;
+    times.appendChild(dur);
+    card.querySelector(".meta").textContent = t.reasons.join("；");
+    addIgnoreButton(card, t.option_id);
+    box.appendChild(card);
+  });
+  renderTransfers(box, job.transfers, job.transfer_total);
+  renderAirRail(box, job.air_rail, job.air_rail_error);
+  renderFlights(box, job.flights, job.flight_error);
+}
+
+// ---------- 登录 ----------
+$("loginBtn").addEventListener("click", async () => {
+  const r = await fetch("/api/login", {method: "POST"});
+  const d = await r.json();
+  $("loginText").textContent = d.message;
+  refreshStatus();
+});
+
+// ---------- 联系人同步 ----------
+$("syncPassengersBtn").addEventListener("click", async () => {
+  const button = $("syncPassengersBtn");
+  button.disabled = true;
+  button.innerHTML = '<span class="spinner"></span>正在同步…';
+  $("passengerHint").textContent = "正在读取 12306 账号联系人，请稍候…";
+  try {
+    const r = await fetch("/api/passengers/sync", {method: "POST"});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || "同步请求失败");
+    $("passengerHint").textContent =
+      `已同步 ${d.count} 位联系人，保留 ${d.selected_count} 位已选乘车人；未勾选的联系人不会参与下单。`;
+    await refreshStatus();
+  } catch (e) {
+    $("passengerHint").textContent = "同步失败：" + e.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = "同步 12306 联系人";
+  }
+});
+
+// ---------- 抢票 ----------
+function fmtLocal(v) { return v ? v.replace("T", " ") : ""; }
+$("scheduleEnabled").addEventListener("change", e => { $("saleTimeField").hidden = !e.target.checked; });
+$("standbyEnabled").addEventListener("change", e => { $("deadlineField").hidden = !e.target.checked; });
+
+$("grabStartBtn").addEventListener("click", async () => {
+  const names = [...$("passengerChecks").querySelectorAll("input:checked")].map(x => x.value);
+  const grabModes = {
+    direct: $("grabDirectEnabled").checked,
+    transfer: $("grabTransferEnabled").checked,
+    air_rail: $("grabAirRailEnabled").checked,
+    flight: $("grabFlightEnabled").checked,
+  };
+  const officialEnabled = grabModes.direct || grabModes.transfer;
+  if (officialEnabled && !names.length) { alert("自动购买火车票前，请至少选择一位乘车人"); return; }
+  if (!Object.values(grabModes).some(Boolean)) { alert("请至少选择一种抢票或参考监控类型"); return; }
+  if ($("scheduleEnabled").checked && !$("saleTime").value) { alert("预约模式需要填写起售时间"); return; }
+  if ((grabModes.air_rail || grabModes.flight) && !hasAirRailKey) { alert("启用空铁或机票前，请先填写 API Key 并查询一次以保存"); return; }
+  const enabledNames = [grabModes.direct ? "直达" : "", grabModes.transfer ? "火车中转" : "",
+    grabModes.air_rail ? "空铁联运（只通知）" : "", grabModes.flight ? "纯机票（只通知）" : ""].filter(Boolean);
+  if (!confirm(`确认开始？本次启用：${enabledNames.join("、")}。直达和火车中转按综合评分尝试；空铁与纯机票只通知第三方参考，均不下单。`)) return;
+  const body = {
+    passengers: names.map(n => ({name: n})),
+    grab_modes: grabModes,
+    trip: {
+      from: $("fromStation").value.trim(), to: $("toStation").value.trim(),
+      dates: [$("tripDate").value], budget: Number($("budget").value) || 0,
+      depart_after: $("departAfter").value, depart_before: $("departBefore").value,
+      prefer_time: $("preferTime").value, seat_prefs: selectedSeats(),
+      allow_transfer: $("transferEnabled").checked,
+      min_transfer: Number($("minTransfer").value) || 40,
+      allow_air_rail: $("airRailEnabled").checked,
+      allow_flight: $("flightEnabled").checked,
+    },
+    schedule: {enabled: $("scheduleEnabled").checked, sale_time: fmtLocal($("saleTime").value)},
+    standby: {enabled: $("standbyEnabled").checked, deadline: fmtLocal($("deadline").value)},
+  };
+  const r = await fetch("/api/grab/start", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const d = await r.json();
+  if (!r.ok) alert(d.error || "启动失败");
+  refreshStatus();
+});
+$("grabStopBtn").addEventListener("click", async () => {
+  await fetch("/api/grab/stop", {method: "POST"});
+  refreshStatus();
+});
+$("restoreIgnoredBtn").addEventListener("click", async () => {
+  if (!confirm("恢复全部已忽略方案？恢复后请重新查询；若正在抢票，需要先停止再修改。")) return;
+  const r = await fetch("/api/options/restore", {method: "POST"});
+  const d = await r.json();
+  if (!r.ok) { alert(d.error || "恢复失败"); return; }
+  await refreshStatus();
+  alert("已恢复全部忽略方案，请重新查询。");
+});
+
+function updateThirdPartyFields() {
+  const air = $("airRailEnabled").checked;
+  const flight = $("flightEnabled").checked;
+  $("airRailFields").hidden = !(air || flight);
+  $("airRailOnlyFields").hidden = !air;
+  $("flightQueryNotice").hidden = !flight;
+}
+$("transferEnabled").addEventListener("change", e => { $("minTransferField").hidden = !e.target.checked; });
+$("airRailEnabled").addEventListener("change", updateThirdPartyFields);
+$("flightEnabled").addEventListener("change", updateThirdPartyFields);
+$("queryBtn").addEventListener("click", () => startQuery(false));
+$("askBtn").addEventListener("click", () => {
+  if (!$("askText").value.trim()) { alert("请先输入需求描述"); return; }
+  startQuery(true);
+});
+
+refreshStatus();
+refreshLogs();
+setInterval(refreshStatus, 5000);
+setInterval(refreshLogs, 1500);
+</script>
+</body>
+</html>
