@@ -311,5 +311,21 @@ class GrabTests(unittest.TestCase):
         open_page.assert_called_once()
 
 
+    def test_air_rail_card_shows_carrier_line(self):
+        option = {"score": 80, "plan": {
+            "id": "p1", "from": "北京", "to": "成都", "start": "2026-12-20 08:00",
+            "arrive": "2026-12-20 18:30", "total": 630, "waits": [270],
+            "total_price": 800, "official_carrier": True,
+            "carriers": ["MU"], "carrier_labels": ["中国东方航空（12306 直连，2025-12 口径）"],
+            "legs": [
+                {"kind": "flight", "code": "MU1234", "from": "北京首都", "to": "西安咸阳",
+                 "start_text": "2026-12-20 08:00", "arrive_text": "2026-12-20 10:00"},
+                {"kind": "train", "code": "G87", "from": "西安北", "to": "成都东",
+                 "start_text": "2026-12-20 14:30", "arrive_text": "2026-12-20 18:30"},
+            ]}}
+        text = _format_air_rail_card(option, "2026-12-20", {"notify": {}, "passengers": []})
+        self.assertIn("承运人：中国东方航空（12306 直连，2025-12 口径）", text)
+        self.assertIn("12306 直连承运人，不代表该组合必然可售", text)
+
 if __name__ == "__main__":
     unittest.main()

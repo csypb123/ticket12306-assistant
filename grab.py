@@ -140,6 +140,8 @@ def _format_air_rail_card(option, date, cfg):
         f"行程：{plan.get('from') or '出发地'} → {plan.get('to') or '目的地'}",
         f"空铁内部参考评分：{option.get('score', '待评分')}（不与官方火车方案比较）",
         "数据性质：飞常准第三方组合参考，未核验铁路 12306 是否可售",
+        f"承运人：{'、'.join(plan.get('carrier_labels') or ['承运人未知'])}",
+        "12306 直连承运人，不代表该组合必然可售；仍需在 App 内核对同一联程订单",
         "",
     ]
     for index, leg in enumerate(plan["legs"], 1):
@@ -197,6 +199,7 @@ def _format_flight_card(option, date):
         f"起降：{plan['from']} → {plan['to']}",
         f"时刻：{plan['start']} → {plan['arrive']}，共 {plan['total'] // 60}小时{plan['total'] % 60}分",
         f"机票内部参考评分：{option.get('score', '待评分')}（不与官方火车方案比较）",
+        f"承运人：{plan.get('carrier_label') or '承运人未知'}",
         "数据性质：飞常准第三方航班与舱位报价，不代表已经锁座或出票",
     ]
     if plan.get("stop"):
