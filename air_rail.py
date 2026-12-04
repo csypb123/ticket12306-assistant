@@ -11,6 +11,7 @@ import re
 
 import requests
 
+from carriers import carrier_code, carrier_label, is_official_carrier
 from planner import TIME_PRESETS
 
 log = logging.getLogger("ticket12306.air_rail")
@@ -324,7 +325,38 @@ def _normalize_leg(segment, kind, date):
         "seat": str(_value(segment, "seat", "seatName", "seatType", "cabin", "cabinName") or ""),
         "from_city": str(_value(segment, "fromNameCh", "fromCityName") or ""),
         "to_city": str(_value(segment, "toNameCh", "toCityName") or ""),
+        "airline": str(_value(segment, "FlightCompany", "airline", "airlineName") or ""),
     }
+
+
+def _plan_carriers(legs):
+    """返回（航班段承运人码列表, 是否存在无法识别的航班段）。"""
+    carriers, unknown = [], False
+    for leg in legs:
+        if leg.get("kind") != "flight":
+            continue
+        code = carrier_code(leg.get("code", ""), leg.get("airline", ""))
+        if not code:
+            unknown = True
+            continue
+        if code not in carriers:
+            carriers.append(code)
+    return carriers, unknown
+
+
+def _carrier_whitelist(air_cfg):
+    """配置为合法非空列表时覆盖默认白名单，否则回退默认并记 warning。"""
+    raw = air_cfg.get("official_carriers")
+    if raw in (None, "", []):
+        return None
+    if not isinstance(raw, (list, tuple, set)):
+        log.warning("air_rail.official_carriers 配置不是列表，改用内置白名单")
+        return None
+    codes = [str(item).strip().upper() for item in raw if str(item).strip()]
+    if not codes:
+        log.warning("air_rail.official_carriers 为空，改用内置白名单")
+        return None
+    return codes
 
 
 def _connection_city_matches(previous, current):
@@ -419,6 +451,9 @@ def find_air_rail_plans(cfg, req, date):
         return []
     min_transfer = int(air_cfg.get("min_transfer") or DEFAULT_MIN_TRANSFER)
     max_wait = int(air_cfg.get("max_wait") or 720)
+    whitelist = _carrier_whitelist(air_cfg)
+    hide_non_official = air_cfg.get("hide_non_official_carrier", True)
+    carrier_filtered = 0
     plans = []
     for index, raw in enumerate(raw_plans):
         try:
@@ -442,6 +477,17 @@ def find_air_rail_plans(cfg, req, date):
             continue
         if req.budget and plan["total_price"] is not None and plan["total_price"] > req.budget:
             continue
+        carriers, unknown = _plan_carriers(plan["legs"])
+        plan["carriers"] = carriers
+        plan["carrier_labels"] = [carrier_label(code) for code in carriers]
+        plan["official_carrier"] = (bool(carriers) and not unknown
+                                    and all(is_official_carrier(code, whitelist) for code in carriers))
+        if not plan["official_carrier"]:
+            if hide_non_official:
+                carrier_filtered += 1
+                continue
+            plan["hidden_by_carrier"] = True
         plans.append(plan)
-    log.info("空铁方案：接口返回 %d 个，符合时间与预算 %d 个", len(raw_plans), len(plans))
+    log.info("空铁方案：接口返回 %d 个，符合时间与预算 %d 个，承运人过滤丢弃 %d 个，最终 %d 个",
+             len(raw_plans), len(plans) + carrier_filtered, carrier_filtered, len(plans))
     return _score_plans(plans, req)

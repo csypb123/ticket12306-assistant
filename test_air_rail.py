@@ -90,7 +90,8 @@ class AirRailTests(unittest.TestCase):
                 "'deptime': 1797324660000, 'arrtime': 1797324660000}]]}")
         payload = _tool_payload({"content": [{"type": "text", "text": text}]})
         req = Requirement(from_station="沈阳", to_station="台州")
-        cfg = {"air_rail": {"api_key": "test", "min_transfer": 120}}
+        cfg = {"air_rail": {"api_key": "test", "min_transfer": 120,
+                          "hide_non_official_carrier": False}}
         with patch("air_rail.VariflightClient") as client_class:
             client_class.return_value.query.return_value = payload
             plans = find_air_rail_plans(cfg, req, "2026-12-15")
