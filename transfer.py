@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """12306 官网中转查询：读取官方组合并自动翻页，不自行拼接车次。
 
-官网入口不是稳定开放 API，页面路径可能变化。查询只读；真正下单前仍须按
-实际区段重新查询普通余票，刷新余票和 secretStr。
+官网入口不是稳定开放 API，页面路径可能变化。查询只读；真正下单前须重新
+查询完全相同的整组官方方案，刷新顶层 scretstr，不拆成两笔普通订单。
 """
 import datetime
 import logging
@@ -160,9 +160,13 @@ def find_transfer_plans(client, req, date, direct_trains=None,
     client.last_transfer_total = len(raw_plans)
     plans = []
     skipped_same_train = 0
+    skipped_no_secret = 0
     for raw in raw_plans:
         if raw.get("same_train") == "Y":
             skipped_same_train += 1
+            continue
+        if not raw.get("scretstr"):
+            skipped_no_secret += 1
             continue
         segments = raw.get("fullList") or []
         if len(segments) != 2:
@@ -205,10 +209,12 @@ def find_transfer_plans(client, req, date, direct_trains=None,
             "leg1": leg1, "leg2": leg2, "seat1": seat1, "seat2": seat2,
             "wait": wait, "total": total, "same_station": same_station,
             "transfer_type": "同站换乘" if same_station else "同城跨站换乘",
-            "source": "12306 官网中转查询",
+            "source": "12306 官网中转查询", "lc_secret_str": raw["scretstr"],
         })
     if skipped_same_train:
         log.info("跳过 %d 个同车接续方案；其下单流程与普通两段中转不同", skipped_same_train)
+    if skipped_no_secret:
+        log.warning("跳过 %d 个没有官方联程标识的中转方案，不降级为分段下单", skipped_no_secret)
     plans.sort(key=lambda p: p["total"])
     log.info("官网中转原始 %d 个，当前条件保留 %d 个", len(raw_plans), len(plans))
     return plans
@@ -226,3 +232,27 @@ def refresh_transfer_leg(client, leg):
             candidate.query_date = leg.query_date
             return candidate
     raise TransferError(f"{date} {leg.code} {leg.from_station}->{leg.to_station} 已无法匹配最新余票，请重新查询")
+
+
+def _transfer_signature(plan):
+    values = []
+    for leg in (plan["leg1"], plan["leg2"]):
+        values.extend((leg.code, leg.train_no, leg.from_station_code, leg.to_station_code,
+                       leg.start_date, leg.query_date))
+    return tuple(values)
+
+
+def refresh_transfer_plan(client, req, date, plan, min_transfer=40,
+                          cross_min_transfer=MIN_CROSS_STATION_MIN, max_wait=MAX_WAIT_MIN):
+    """重新查询官方整组方案并刷新 scretstr；绝不退化为两笔普通订单。"""
+    if not plan.get("lc_secret_str"):
+        raise TransferError("原方案缺少官方联程标识，禁止分段下单")
+    candidates = find_transfer_plans(
+        client, req, date, min_transfer=min_transfer,
+        cross_min_transfer=cross_min_transfer, max_wait=max_wait)
+    signature = _transfer_signature(plan)
+    for candidate in candidates:
+        if _transfer_signature(candidate) == signature:
+            return candidate
+    names = "+".join(leg.code for leg in (plan["leg1"], plan["leg2"]))
+    raise TransferError(f"{date} {names} 已不在当前可订官方联程组合中，请重新评分")

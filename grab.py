@@ -11,6 +11,7 @@ import time
 from auth import ensure_login, open_unpaid_order_page
 from notify import notify
 from order import NeedManualCaptcha, OrderClient, OrderError
+from transfer_order import TransferOrderClient, TransferOrderUnknown
 from planner import (air_rail_option, direct_option, filter_and_score,
                      option_identity, rank_mixed_options, transfer_option)
 from query import QueryClient, segment_key
@@ -84,52 +85,45 @@ def _transfer_prices(client, req, plans):
 
 
 def _attempt_transfer(option, date, req, passenger_names, order_client, session, cfg, client):
-    """前段先下；后段失败保留前段并对后段提交官方候补。"""
-    from transfer import TransferError, refresh_transfer_leg, travel_date
+    """刷新并提交一整组官方联程；最终确认后状态不明则停止所有尝试。"""
+    from transfer import TransferError, refresh_transfer_plan
 
     plan = option["plan"]
     l1, l2 = plan["leg1"], plan["leg2"]
-    log.info("尝试中转: %s 换乘 %s | %s -> %s -> %s（%s，等待 %d 分钟，评分 %s）",
+    log.info("尝试官方联程: %s 换乘 %s | %s -> %s -> %s（%s，等待 %d 分钟，评分 %s）",
              l1.code, l2.code, req.from_station, plan["hub"], req.to_station,
              plan.get("transfer_type", "同站换乘"), plan["wait"], option["score"])
     try:
-        if getattr(l1, "from_official_transfer", False):
-            l1 = refresh_transfer_leg(client, l1)
-        order_id1, seat1 = order_client.place_order(
-            l1, travel_date(l1, date), req, passenger_names)
+        plan = refresh_transfer_plan(
+            client, req, date, plan,
+            min_transfer=int(cfg["trip"].get("min_transfer") or 40),
+            cross_min_transfer=int(cfg["trip"].get("cross_min_transfer") or 90),
+            max_wait=int(cfg["trip"].get("max_wait") or 180))
+        order_id, (seat1, seat2) = TransferOrderClient(session).place_order(
+            plan, date, req, passenger_names)
+    except TransferOrderUnknown as exc:
+        log.error("联程订单状态不明，停止所有自动尝试: %s", exc)
+        notify(cfg["notify"], "联程订单状态不明，请立即核对",
+               f"{date} {l1.code}+{l2.code} 已发出最终确认，但结果状态不明。"
+               "请先检查 12306 未完成订单；脚本已停止，不会自动重试、分段下单或提交候补。")
+        open_unpaid_order_page()
+        return True
     except NeedManualCaptcha:
         notify(cfg["notify"], "需要人工验证 - 12306",
-               f"中转前段 {l1.code} 触发验证码，请在浏览器手动完成购票。")
+               f"联程 {l1.code}+{l2.code} 触发验证码，请在浏览器手动完成购票。")
         open_unpaid_order_page()
         return True
     except (OrderError, TransferError) as exc:
-        log.warning("中转前段 %s 刷新或下单失败: %s，尝试下一方案", l1.code, exc)
+        log.warning("官方联程 %s+%s 刷新或下单失败: %s，尝试下一方案", l1.code, l2.code, exc)
         return False
 
-    try:
-        if getattr(l2, "from_official_transfer", False):
-            l2 = refresh_transfer_leg(client, l2)
-        order_id2, seat2 = order_client.place_order(
-            l2, travel_date(l2, date), req, passenger_names)
-    except (OrderError, NeedManualCaptcha, TransferError) as exc:
-        log.warning("中转后段 %s 刷新或下单失败(%s)，保留前段并转候补", l2.code, exc)
-        try:
-            submit_standby(session, l2, plan["seat2"], passenger_names, order_client)
-            msg = (f"中转部分成功：前段 {l1.code} 已出票（订单号 {order_id1}，请在 30 分钟内支付），"
-                   f"后段 {l2.code} 已提交官方候补，兑现结果以 12306 通知为准。")
-        except Exception as standby_exc:
-            msg = (f"中转部分成功：前段 {l1.code} 已出票（订单号 {order_id1}，请在 30 分钟内支付），"
-                   f"后段 {l2.code} 自动候补失败（{standby_exc}），请尽快在 12306 App 手动候补 {l2.code}。")
-        notify(cfg["notify"], "中转：前段已出票，后段转候补", msg)
-        open_unpaid_order_page()
-        return True
-
-    msg = (f"已抢到中转方案 {date}：{l1.code}（{l1.from_station}->{l1.to_station}，{seat1}）+ "
+    l1, l2 = plan["leg1"], plan["leg2"]
+    order_text = f"订单号 {order_id}。" if order_id else "请在未完成订单页查看订单号。"
+    msg = (f"已提交官方联程方案 {date}：{l1.code}（{l1.from_station}->{l1.to_station}，{seat1}）+ "
            f"{l2.code}（{l2.from_station}->{l2.to_station}，{seat2}），"
-           f"{plan.get('transfer_type', '同站换乘')}，等待 {plan['wait']} 分钟。"
-           f"订单号 {l1.code}:{order_id1} / {l2.code}:{order_id2}，"
-           "两笔订单需在 30 分钟内一起完成支付！")
-    notify(cfg["notify"], "中转抢票成功，请立即支付两笔订单", msg)
+           f"{plan.get('transfer_type', '同站换乘')}，等待 {plan['wait']} 分钟。{order_text}"
+           "这是一笔联程订单，请在 30 分钟内核对并完成支付！")
+    notify(cfg["notify"], "联程抢票成功，请核对并支付", msg)
     open_unpaid_order_page()
     return True
 

@@ -4,7 +4,8 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from grab import _format_air_rail_card, run_grab
+from grab import _attempt_transfer, _format_air_rail_card, run_grab
+from transfer_order import TransferOrderUnknown
 from planner import Requirement, direct_option, option_identity
 from query import segment_key
 from test_air_rail import FakeTrain, sample_payload
@@ -17,8 +18,10 @@ def train(code, minutes, price=300):
     t.from_station, t.to_station = "北京", "上海"
     t.arrive_time = "18:00"
     t.start_date = "20261220"
+    t.query_date = "2026-12-20"
     t.train_no = "test-" + code
     t.from_station_no, t.to_station_no = "01", "02"
+    t.from_station_code, t.to_station_code = "AAA", "BBB"
     t.seats = {"二等座": {"available": True, "num": 5}}
     t.price = price
     return t
@@ -36,12 +39,14 @@ def cfg_for(air=False):
 
 
 class GrabTests(unittest.TestCase):
+    @patch("grab.TransferOrderClient")
     @patch("grab.open_unpaid_order_page")
     @patch("grab.notify")
     @patch("grab.OrderClient")
     @patch("grab.ensure_login")
     @patch("grab.QueryClient")
-    def test_best_transfer_attempted_before_direct(self, query_class, ensure, order_class, notify, open_page):
+    def test_best_transfer_attempted_before_direct(
+            self, query_class, ensure, order_class, notify, open_page, transfer_order_class):
         direct = train("G1", 600, 600)
         leg1, leg2 = train("G2", 120, 150), train("G3", 120, 150)
         client = query_class.return_value
@@ -49,13 +54,17 @@ class GrabTests(unittest.TestCase):
         client.query_prices.side_effect = lambda trains, max_workers=5, segmented=False: {
             (segment_key(t) if segmented else t.code): {"二等座": t.price} for t in trains}
         order = order_class.return_value
-        order.place_order.side_effect = [("T1", "二等座"), ("T2", "二等座")]
         plan = {"leg1": leg1, "leg2": leg2, "hub": "南京南", "wait": 60, "total": 240,
-                "seat1": "二等座", "seat2": "二等座"}
+                "seat1": "二等座", "seat2": "二等座", "lc_secret_str": "secret"}
+        transfer_order = transfer_order_class.return_value
+        transfer_order.place_order.return_value = ("LC1", ("二等座", "二等座"))
         req = Requirement(from_station="北京", to_station="上海", seat_prefs=["二等座"])
         with patch("transfer.find_transfer_plans", return_value=[plan]):
             run_grab(cfg_for(), req)
-        self.assertEqual([call.args[0].code for call in order.place_order.call_args_list], ["G2", "G3"])
+        order.place_order.assert_not_called()
+        transfer_order.place_order.assert_called_once()
+        self.assertIs(transfer_order.place_order.call_args.args[0], plan)
+        self.assertIn("一笔联程订单", notify.call_args.args[2])
         self.assertEqual(open_page.call_count, 1)
 
     @patch("grab.open_unpaid_order_page")
@@ -193,29 +202,33 @@ class GrabTests(unittest.TestCase):
                                       seat_prefs=["二等座"]), stop_event=stop)
         order_class.return_value.place_order.assert_not_called()
 
+    @patch("grab.TransferOrderClient")
     @patch("grab.OrderClient")
     @patch("grab.ensure_login")
     @patch("grab.QueryClient")
-    def test_official_transfer_refreshes_segments_and_preserves_second_date(
-            self, query_class, ensure, order_class):
+    def test_official_transfer_refreshes_whole_plan_and_preserves_second_date(
+            self, query_class, ensure, order_class, transfer_order_class):
         leg1, leg2 = train("G2", 120, 150), train("G3", 120, 150)
-        leg1.from_official_transfer = leg2.from_official_transfer = True
         leg1.query_date, leg2.query_date = "2026-12-20", "2026-12-21"
-        fresh1, fresh2 = train("G2", 120, 150), train("G3", 120, 150)
-        for item in (leg1, leg2, fresh1, fresh2):
+        for item in (leg1, leg2):
             item.from_station_code, item.to_station_code = "AAA", "BBB"
         client = query_class.return_value
-        client.query.side_effect = [[], [fresh1], [fresh2]]
+        client.query.return_value = []
         client.query_prices.return_value = {}
-        order_class.return_value.place_order.side_effect = [("T1", "二等座"), ("T2", "二等座")]
+        transfer_order = transfer_order_class.return_value
+        transfer_order.place_order.return_value = ("LC2", ("二等座", "二等座"))
         plan = {"leg1": leg1, "leg2": leg2, "hub": "南京南", "wait": 60, "total": 240,
-                "seat1": "二等座", "seat2": "二等座", "same_station": True}
+                "seat1": "二等座", "seat2": "二等座", "same_station": True,
+                "lc_secret_str": "old-secret"}
         with patch("transfer.find_transfer_plans", return_value=[plan]), \
                 patch("grab.notify"), patch("grab.open_unpaid_order_page"):
             run_grab(cfg_for(), Requirement(from_station="北京", to_station="上海",
                                             seat_prefs=["二等座"]))
-        calls = order_class.return_value.place_order.call_args_list
-        self.assertEqual([call.args[1] for call in calls], ["2026-12-20", "2026-12-21"])
+        order_class.return_value.place_order.assert_not_called()
+        args = transfer_order.place_order.call_args.args
+        self.assertIs(args[0], plan)
+        self.assertEqual(args[1], "2026-12-20")
+        self.assertEqual(args[0]["leg2"].query_date, "2026-12-21")
 
     @patch("grab.notify")
     @patch("grab.OrderClient")
@@ -277,6 +290,25 @@ class GrabTests(unittest.TestCase):
         notify.assert_not_called()
         ensure.assert_not_called()
         order_class.assert_not_called()
+
+    @patch("grab.open_unpaid_order_page")
+    @patch("grab.notify")
+    @patch("grab.TransferOrderClient")
+    def test_unknown_transfer_result_stops_without_standby_or_retry(
+            self, transfer_order_class, notify, open_page):
+        leg1, leg2 = train("G2", 120, 150), train("G3", 120, 150)
+        plan = {"leg1": leg1, "leg2": leg2, "hub": "南京南", "wait": 60, "total": 240,
+                "seat1": "二等座", "seat2": "二等座", "lc_secret_str": "secret"}
+        option = {"kind": "transfer", "plan": plan, "score": 90}
+        transfer_order_class.return_value.place_order.side_effect = TransferOrderUnknown("状态不明")
+        with patch("transfer.refresh_transfer_plan", return_value=plan), \
+                patch("grab.submit_standby") as standby:
+            stopped = _attempt_transfer(option, "2026-12-20", Requirement(), ["测试乘车人"],
+                                        Mock(), Mock(), cfg_for(), Mock())
+        self.assertTrue(stopped)
+        self.assertIn("已停止", notify.call_args.args[2])
+        standby.assert_not_called()
+        open_page.assert_called_once()
 
 
 if __name__ == "__main__":

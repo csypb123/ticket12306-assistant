@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 from planner import Requirement
 from transfer import (TransferError, TransferLeg, find_transfer_plans,
-                      refresh_transfer_leg)
+                      refresh_transfer_leg, refresh_transfer_plan)
 
 
 def raw_leg(code="TEST1", origin="沈阳北", destination="济南西", date="20261215"):
@@ -24,6 +24,7 @@ def raw_plan(index=1, wait=50, same_station="0", middle_date="2026-12-15"):
         "same_train": "N", "same_station": same_station,
         "wait_time_minutes": wait, "all_lishi_minutes": 600,
         "train_date": "2026-12-15", "middle_date": middle_date,
+        "scretstr": f"official-lc-secret-{index}",
         "middle_station_name": "济南西" if same_station == "0" else "济南西-济南",
         "fullList": [raw_leg(f"TEST{index}A"),
                      raw_leg(f"TEST{index}B", "济南西" if same_station == "0" else "济南", "台州西")],
@@ -123,6 +124,29 @@ class OfficialTransferTests(unittest.TestCase):
         client.query.return_value = [wrong]
         with self.assertRaisesRegex(TransferError, "无法匹配最新余票"):
             refresh_transfer_leg(client, leg)
+
+    def test_preserves_whole_plan_secret_and_rejects_missing_secret(self):
+        req = Requirement(from_station="沈阳", to_station="台州", seat_prefs=["二等座"])
+        plans = find_transfer_plans(client_for_pages([[raw_plan(1)]]), req, "2026-12-15")
+        self.assertEqual(plans[0]["lc_secret_str"], "official-lc-secret-1")
+
+        missing = raw_plan(2)
+        del missing["scretstr"]
+        self.assertEqual(find_transfer_plans(
+            client_for_pages([[missing]]), req, "2026-12-15"), [])
+
+    def test_refresh_replaces_whole_plan_and_requires_exact_segments(self):
+        req = Requirement(from_station="沈阳", to_station="台州", seat_prefs=["二等座"])
+        old = find_transfer_plans(client_for_pages([[raw_plan(1)]]), req, "2026-12-15")[0]
+        fresh = find_transfer_plans(client_for_pages([[raw_plan(1)]]), req, "2026-12-15")[0]
+        fresh["lc_secret_str"] = "fresh-secret"
+        with unittest.mock.patch("transfer.find_transfer_plans", return_value=[fresh]):
+            self.assertIs(refresh_transfer_plan(Mock(), req, "2026-12-15", old), fresh)
+
+        other = find_transfer_plans(client_for_pages([[raw_plan(2)]]), req, "2026-12-15")[0]
+        with unittest.mock.patch("transfer.find_transfer_plans", return_value=[other]):
+            with self.assertRaisesRegex(TransferError, "已不在当前可订官方联程组合"):
+                refresh_transfer_plan(Mock(), req, "2026-12-15", old)
 
 
 if __name__ == "__main__":
