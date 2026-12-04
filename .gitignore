@@ -8,6 +8,7 @@ __pycache__/
 # 真实配置、密钥与登录态：绝不上传
 config.yaml
 storage_state.json
+.storage_state-*.tmp
 *.log
 .env
 .env.*

@@ -16,7 +16,7 @@ import uuid
 import yaml
 from flask import Flask, jsonify, request, send_from_directory
 
-from auth import ensure_login, load_session, qr_login
+from auth import load_session, qr_login, restore_session
 from grab import _grab_modes, run_grab
 from order import OrderClient
 from planner import (Requirement, air_rail_option, direct_option, filter_and_score, flight_option,
@@ -93,8 +93,7 @@ def check_login_cached():
     if STATE["login_running"]:
         return STATE["login_state"]
     if time.time() - STATE["login_check_ts"] > 30:
-        session = load_session()
-        STATE["login_state"] = session is not None
+        _, STATE["login_state"] = restore_session()
         STATE["login_check_ts"] = time.time()
     return STATE["login_state"]
 
@@ -342,7 +341,7 @@ def api_restore_options():
 @app.post("/api/passengers/sync")
 def api_sync_passengers():
     """同步账号联系人姓名；保留仍有效的已选乘车人，绝不默认全选。"""
-    session = load_session()
+    session = load_session(allow_unknown=True)
     if session is None:
         STATE["login_state"] = False
         STATE["login_check_ts"] = time.time()
@@ -486,8 +485,14 @@ def api_job(job_id):
 def api_login():
     if STATE["login_running"]:
         return jsonify({"ok": True, "message": "登录窗口已打开，请扫码"})
-    if check_login_cached():
+    login_state = check_login_cached()
+    if login_state is True:
         return jsonify({"ok": True, "message": "登录态有效，无需扫码"})
+    if login_state is None:
+        return jsonify({
+            "ok": False,
+            "message": "暂时无法连接 12306 确认登录态，请稍后重试；现有登录信息已保留，无需立即扫码",
+        }), 503
 
     def _login():
         STATE["login_running"] = True

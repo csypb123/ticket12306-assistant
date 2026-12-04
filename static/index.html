@@ -310,8 +310,9 @@ async function refreshStatus() {
     const r = await fetch("/api/status");
     const s = await r.json();
     $("loginText").textContent = s.login_running ? "等待扫码中…" :
-      s.logged_in ? "已登录（登录态有效）" : "未登录";
-    $("loginBadge").className = "badge " + (s.logged_in ? "on" : "off");
+      s.logged_in === true ? "已登录（登录态有效）" :
+      s.logged_in === false ? "未登录" : "登录状态待确认（网络波动不会自动退出）";
+    $("loginBadge").className = "badge " + (s.logged_in === true ? "on" : "off");
     $("loginBtn").disabled = s.login_running;
     $("grabText").textContent = s.grabbing ? "抢票进行中" : "未在抢票";
     $("grabBadge").className = "badge " + (s.grabbing ? "on" : "off");

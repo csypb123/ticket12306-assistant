@@ -1,12 +1,16 @@
 # -*- coding: utf-8 -*-
-"""扫码登录 + cookie 持久化。
+"""扫码登录、Cookie 续期回写与登录态持久化。
 
-用 Playwright 打开 12306 登录页，用户用铁路 12306 App 扫码。
-登录状态保存到 storage_state.json，后续启动自动复用；失效再重扫。
+用 Playwright 打开 12306 登录页，用户用铁路 12306 App 扫码。登录状态保存到
+storage_state.json；官网轮换的 Cookie 会同步回写，避免把可续期的会话提前丢弃。
+网络故障与官网明确退出严格区分，只有后者才要求重新扫码。
 """
 import json
 import logging
 import os
+import tempfile
+import threading
+import time
 
 import requests
 
@@ -23,41 +27,208 @@ HEADERS = {
                   "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Referer": "https://kyfw.12306.cn/otn/leftTicket/init",
 }
+CHECK_HEADERS = {
+    "Referer": LOGIN_URL,
+    "Origin": "https://kyfw.12306.cn",
+    "X-Requested-With": "XMLHttpRequest",
+}
+
+# 状态页、联系人同步和抢票共用内存会话，避免不同 Cookie 副本互相覆盖。
+_STATE_LOCK = threading.RLock()
+_SESSION_CACHE = None
 
 
 def cookies_to_session(state, session=None):
-    """把 Playwright storage_state 里的 cookie 灌进 requests.Session。"""
+    """把 Playwright storage_state 里的 Cookie 灌进 requests.Session。"""
     session = session or requests.Session()
     session.headers.update(HEADERS)
-    for c in state.get("cookies", []):
-        session.cookies.set(c["name"], c["value"], domain=c.get("domain"), path=c.get("path", "/"))
+    for cookie in state.get("cookies", []):
+        session.cookies.set(
+            cookie["name"], cookie["value"], domain=cookie.get("domain"),
+            path=cookie.get("path", "/"))
     return session
 
 
-def check_login(session):
-    """用 checkUser 接口确认登录态是否有效。"""
+def _state_signature():
     try:
-        resp = session.post(CHECK_USER_URL, data={"_json_att": ""}, timeout=10)
-        data = resp.json()
-        return bool(data.get("data", {}).get("flag"))
-    except Exception:
-        return False
-
-
-def load_session():
-    """从本地缓存恢复登录态；无效返回 None。"""
-    if not os.path.exists(STATE_FILE):
+        stat = os.stat(STATE_FILE)
+        return stat.st_mtime_ns, stat.st_size
+    except OSError:
         return None
+
+
+def _read_state():
+    with open(STATE_FILE, "r", encoding="utf-8") as file:
+        state = json.load(file)
+    if not isinstance(state, dict) or not isinstance(state.get("cookies", []), list):
+        raise ValueError("登录态文件结构不正确")
+    state.setdefault("cookies", [])
+    state.setdefault("origins", [])
+    return state
+
+
+def _write_state(state):
+    """同目录原子替换，避免控制台异常退出留下半个 JSON 文件。"""
+    descriptor, temporary = tempfile.mkstemp(prefix=".storage_state-", suffix=".tmp", dir=BASE_DIR)
     try:
-        with open(STATE_FILE, "r", encoding="utf-8") as f:
-            state = json.load(f)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            json.dump(state, file, ensure_ascii=False, indent=2)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, STATE_FILE)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def _cache_session(session):
+    global _SESSION_CACHE
+    _SESSION_CACHE = {
+        "path": STATE_FILE, "signature": _state_signature(), "session": session,
+    }
+
+
+def save_session_state(session, state=None):
+    """合并并持久化官网轮换的 Cookie；绝不打印 Cookie 内容。"""
+    with _STATE_LOCK:
+        if state is None:
+            try:
+                state = _read_state()
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                state = {"cookies": [], "origins": []}
+        saved = {
+            (c.get("name"), c.get("domain"), c.get("path", "/")): dict(c)
+            for c in state.get("cookies", [])
+        }
+        for cookie in session.cookies:
+            domain = cookie.domain or "kyfw.12306.cn"
+            path = cookie.path or "/"
+            key = (cookie.name, domain, path)
+            item = saved.get(key, {"name": cookie.name, "domain": domain, "path": path})
+            item.update({
+                "name": cookie.name, "value": cookie.value, "domain": domain, "path": path,
+                "expires": int(cookie.expires) if cookie.expires else -1,
+                "secure": bool(cookie.secure),
+            })
+            rest = getattr(cookie, "_rest", {}) or {}
+            if "HttpOnly" in rest:
+                item["httpOnly"] = True
+            else:
+                item.setdefault("httpOnly", False)
+            same_site = rest.get("SameSite") or rest.get("samesite")
+            if same_site:
+                item["sameSite"] = str(same_site).capitalize()
+            else:
+                item.setdefault("sameSite", "Lax")
+            saved[key] = item
+        now = time.time()
+        state["cookies"] = [
+            item for item in saved.values()
+            if float(item.get("expires", -1)) <= 0 or float(item["expires"]) > now
+        ]
+        state.setdefault("origins", [])
+        _write_state(state)
+
+
+def save_browser_state(context):
+    """原子保存浏览器最新状态，并让当前进程立即复用这份会话。"""
+    with _STATE_LOCK:
+        state = context.storage_state()
+        _write_state(state)
         session = cookies_to_session(state)
-        if check_login(session):
+        _cache_session(session)
+        return session
+
+
+def check_login(session):
+    """True=已登录，False=官网明确未登录，None=网络或响应异常、暂不能确定。"""
+    try:
+        response = session.post(
+            CHECK_USER_URL, data={"_json_att": ""}, timeout=10, headers=CHECK_HEADERS)
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
+            return None
+        return bool(payload["data"].get("flag"))
+    except Exception as exc:
+        log.info("暂时无法确认 12306 登录态：%s", type(exc).__name__)
+        return None
+
+
+def refresh_login(session):
+    """使用官网 SSO 换取新的车票页令牌；护照会话也失效才返回 False。"""
+    try:
+        response = session.post(
+            "https://kyfw.12306.cn/passport/web/auth/uamtk", data={"appid": "otn"},
+            timeout=10, headers={**CHECK_HEADERS, "Referer": "https://kyfw.12306.cn/passport/web/login"})
+        response.raise_for_status()
+        payload = response.json()
+        token = payload.get("newapptk")
+        if payload.get("result_code") != 0 or not token:
+            return False
+        response = session.post(
+            "https://kyfw.12306.cn/otn/uamauthclient", data={"tk": token},
+            timeout=10, headers=CHECK_HEADERS)
+        response.raise_for_status()
+        payload = response.json()
+        app_token = payload.get("apptk")
+        if payload.get("result_code") != 0 or not app_token or not payload.get("username"):
+            return False
+        session.cookies.set("tk", app_token, domain="kyfw.12306.cn", path="/")
+        status = check_login(session)
+        if status is True:
+            log.info("已通过 12306 官方 SSO 自动续期，无需扫码")
+        return status
+    except Exception as exc:
+        log.info("12306 SSO 自动续期暂时不可用：%s", type(exc).__name__)
+        return None
+
+
+def restore_session():
+    """返回 (会话, 状态)；状态为三态，网络未知时保留会话且不要求扫码。"""
+    global _SESSION_CACHE
+    with _STATE_LOCK:
+        if not os.path.exists(STATE_FILE):
+            _SESSION_CACHE = None
+            return None, False
+        signature = _state_signature()
+        try:
+            cached = _SESSION_CACHE
+            if (cached and cached["path"] == STATE_FILE
+                    and cached["signature"] == signature):
+                session = cached["session"]
+            else:
+                session = cookies_to_session(_read_state())
+        except Exception as exc:
+            _SESSION_CACHE = None
+            log.warning("读取登录态失败，需要重新扫码：%s", type(exc).__name__)
+            return None, False
+
+        status = check_login(session)
+        if status is False:
+            status = refresh_login(session)
+        try:
+            # checkUser / SSO 会轮换 Cookie，必须立即保存最新副本。
+            save_session_state(session)
+        except Exception as exc:
+            # 内存会话仍可使用，但应明确记录持久化失败，便于诊断。
+            log.warning("登录 Cookie 回写失败：%s", type(exc).__name__)
+        _cache_session(session)
+        if status is True:
             log.info("本地登录态有效，免扫码")
-            return session
-        log.info("本地登录态已失效，需要重新扫码")
-    except Exception as e:
-        log.warning("读取登录态失败: %s", e)
+            return session, True
+        if status is None:
+            log.warning("官网暂时无法确认登录态；保留现有会话，不触发重复扫码")
+            return session, None
+        log.info("官网已明确判定本地登录态和 SSO 均失效，需要重新扫码")
+        return None, False
+
+
+def load_session(allow_unknown=False):
+    """恢复登录态；allow_unknown=True 时，网络故障不阻止后续接口自行重试。"""
+    session, status = restore_session()
+    if session is not None and (status is True or allow_unknown):
+        return session
     return None
 
 
@@ -66,8 +237,7 @@ def _browser_login_confirmed(context):
     try:
         response = context.request.post(
             CHECK_USER_URL, form={"_json_att": ""}, timeout=10_000,
-            headers={"Referer": LOGIN_URL, "Origin": "https://kyfw.12306.cn",
-                     "X-Requested-With": "XMLHttpRequest"})
+            headers=CHECK_HEADERS)
         data = response.json()
         return bool(data.get("data", {}).get("flag"))
     except Exception as exc:
@@ -77,7 +247,6 @@ def _browser_login_confirmed(context):
 
 def _wait_for_browser_login(context, page, timeout=300):
     """真正轮询直到已登录；不要在未知状态下提前保存并关闭浏览器。"""
-    import time
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if page.is_closed():
@@ -93,8 +262,9 @@ def qr_login(headless=False):
     from playwright.sync_api import sync_playwright
 
     session = None
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=headless, args=["--disable-blink-features=AutomationControlled"])
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            headless=headless, args=["--disable-blink-features=AutomationControlled"])
         context = browser.new_context()
         context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
         page = context.new_page()
@@ -105,13 +275,17 @@ def qr_login(headless=False):
         print("=" * 50 + "\n")
         try:
             _wait_for_browser_login(context, page)
-            context.storage_state(path=STATE_FILE)
-            with open(STATE_FILE, "r", encoding="utf-8") as f:
-                state = json.load(f)
-            session = cookies_to_session(state)
-            if not check_login(session):
+            session = save_browser_state(context)
+            status = check_login(session)
+            if status is False:
+                status = refresh_login(session)
+            save_session_state(session)
+            _cache_session(session)
+            if status is False:
                 session = None
-                raise RuntimeError("浏览器已确认登录，但本地会话校验失败；请查看日志后重试")
+                raise RuntimeError("浏览器已确认登录，但本地会话被官网明确拒绝；请查看日志后重试")
+            if status is None:
+                log.warning("浏览器已确认登录；本地二次校验暂时不可用，保留浏览器会话")
         finally:
             browser.close()
 
@@ -120,31 +294,35 @@ def qr_login(headless=False):
 
 
 def ensure_login():
-    """优先复用本地登录态，否则扫码。返回 requests.Session。"""
-    session = load_session()
-    if session is None:
-        session = qr_login()
-    return session
+    """优先复用本地登录态；仅官网明确失效或无可用会话时扫码。"""
+    session, _ = restore_session()
+    if session is not None:
+        return session
+    return qr_login()
 
 
 def open_unpaid_order_page():
     """抢到票后：用保存的登录态打开浏览器，停在未完成订单页供用户支付。"""
     from playwright.sync_api import sync_playwright
 
-    p = sync_playwright().start()
-    browser = p.chromium.launch(headless=False, args=["--disable-blink-features=AutomationControlled"])
+    playwright = sync_playwright().start()
+    browser = playwright.chromium.launch(
+        headless=False, args=["--disable-blink-features=AutomationControlled"])
     context = browser.new_context(storage_state=STATE_FILE if os.path.exists(STATE_FILE) else None)
-    # 隐藏自动化特征，避免 12306 页面卡加载
     context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
     page = context.new_page()
     page.goto("https://kyfw.12306.cn/otn/queryOrder/initNoComplete", wait_until="domcontentloaded")
     print("浏览器已打开未完成订单页，请核对订单并手动支付（30 分钟内）。")
     print("支付完成后可直接关闭浏览器；此窗口由你手动关闭，脚本不代付。")
-    # 保持打开，直到用户关闭浏览器
     try:
         page.wait_for_event("close", timeout=0)
     except Exception:
         pass
     finally:
+        try:
+            # 支付页可能刷新登录 Cookie，关闭前同步回控制台。
+            save_browser_state(context)
+        except Exception as exc:
+            log.info("关闭订单页前未能回写浏览器状态：%s", type(exc).__name__)
         browser.close()
-        p.stop()
+        playwright.stop()
