@@ -50,7 +50,7 @@ class FlightTests(unittest.TestCase):
 
     def test_query_uses_two_documented_tools_and_calculates_total(self):
         req = Requirement(from_station="沈阳", to_station="台州", budget=800)
-        cfg = {"air_rail": {"api_key": "test"}}
+        cfg = {"air_rail": {"api_key": "test", "hide_non_official_carrier": False}}
         with patch("flights.VariflightClient") as client_class:
             client = client_class.return_value
             client.call_tool.side_effect = [SCHEDULE, PRICES]
@@ -70,14 +70,16 @@ class FlightTests(unittest.TestCase):
         req = Requirement(from_station="沈阳", to_station="台州", budget=700)
         with patch("flights.VariflightClient") as client_class:
             client_class.return_value.call_tool.side_effect = [SCHEDULE, PRICES]
-            self.assertEqual(find_flight_plans({"air_rail": {"api_key": "x"}}, req, "2026-12-15"), [])
+            self.assertEqual(find_flight_plans({"air_rail": {"api_key": "x",
+                                                          "hide_non_official_carrier": False}}, req, "2026-12-15"), [])
 
     def test_no_available_cabin_is_not_marked_available(self):
         prices = {"data": [{**PRICES["data"][0], "cabins": [
             {"classname": "经济舱", "cabincode": "W", "seatnum": 0, "price": 500}]}]}
         with patch("flights.VariflightClient") as client_class:
             client_class.return_value.call_tool.side_effect = [SCHEDULE, prices]
-            plans = find_flight_plans({"air_rail": {"api_key": "x"}}, Requirement(
+            plans = find_flight_plans({"air_rail": {"api_key": "x",
+                                                     "hide_non_official_carrier": False}}, Requirement(
                 from_station="沈阳", to_station="台州"), "2026-12-15")
         self.assertEqual(plans[0]["total_price"], 690)
         self.assertFalse(plans[0]["reference_available"])

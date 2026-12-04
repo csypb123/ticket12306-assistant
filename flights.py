@@ -5,8 +5,9 @@
 """
 import logging
 
-from air_rail import (DEFAULT_ENDPOINT, VariflightClient, _dt_text, _extract_plan_list,
-                      _number, _parse_dt, _value, resolve_city_code)
+from air_rail import (DEFAULT_ENDPOINT, VariflightClient, _carrier_whitelist, _dt_text,
+                      _extract_plan_list, _number, _parse_dt, _value, resolve_city_code)
+from carriers import carrier_code, carrier_label, is_official_carrier
 from planner import TIME_PRESETS, flight_option, rank_mixed_options
 
 log = logging.getLogger("ticket12306.flights")
@@ -77,6 +78,8 @@ def _normalize_flight(raw, date, index=0):
         "stop_city": str(_value(raw, "StopCity", "stopcityname", "stopcity") or ""),
         "base_price": None, "oil_fee": None, "tax": None, "total_price": None,
         "cabin": "", "cabin_code": "", "seat_num": None, "reference_available": False,
+        "carrier": carrier_code(
+            code, _value(raw, "FlightCompany", "airline", "airlineName") or ""),
     }
 
 
@@ -141,6 +144,9 @@ def find_flight_plans(cfg, req, date):
             prices[str(code).upper()] = row
 
     plans = []
+    whitelist = _carrier_whitelist(air_cfg)
+    hide_non_official = air_cfg.get("hide_non_official_carrier", True)
+    carrier_filtered = 0
     for index, raw in enumerate(raw_flights):
         try:
             plan = _normalize_flight(raw, date, index)
@@ -163,6 +169,13 @@ def find_flight_plans(cfg, req, date):
             continue
         if req.budget and plan["total_price"] is not None and plan["total_price"] > req.budget:
             continue
+        plan["carrier_label"] = carrier_label(plan.get("carrier", ""))
+        plan["official_carrier"] = is_official_carrier(plan.get("carrier", ""), whitelist)
+        if not plan["official_carrier"]:
+            if hide_non_official:
+                carrier_filtered += 1
+                continue
+            plan["hidden_by_carrier"] = True
         plans.append(plan)
 
     options = [flight_option(plan) for plan in plans]
@@ -188,6 +201,6 @@ def find_flight_plans(cfg, req, date):
             reasons.append("航班含经停，需人工核对")
         plan["reasons"] = reasons
         ranked_plans.append(plan)
-    log.info("机票方案：航班 %d 个，报价 %d 个，符合当前条件 %d 个",
-             len(raw_flights), len(prices), len(ranked_plans))
+    log.info("机票方案：航班 %d 个，报价 %d 个，承运人过滤丢弃 %d 个，符合当前条件 %d 个",
+             len(raw_flights), len(prices), carrier_filtered, len(ranked_plans))
     return ranked_plans
