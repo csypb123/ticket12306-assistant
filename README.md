@@ -154,7 +154,9 @@ llm:
 4. 默认最短衔接 150 分钟、最长等待 720 分钟。这里的时间不一定包含机场到火车站的市内接驳、安检和航班延误余量。
 5. 每次空铁工具调用通常消耗 25 积分，实际以[官方文档](https://ai.variflight.com/zh/docs/tripmatch)为准。抢票时空铁默认最多每 300 秒刷新一次。
 6. 页面显示“未核验 12306 可售”和空铁内部参考分。该分数只用于空铁集合内部排序，不能与官方火车评分比较。
-7. 如决定人工采用，先停止当前抢票，再到 12306 App 空铁联运专区核对相同组合是否属于同一联程产品，并复核价格、余票、行李和退改规则。程序不会购买任何一段。
+7. 方案默认只保留**与 12306 完成系统对接的承运人**：东航 MU、上航 FM（待确认）、国航 CA、南航 CZ、春秋 9C、川航 3U、厦航 MF。其余航司（吉祥、华夏、海航等）的空铁组合在 12306 上没有对应产品，默认隐藏；可在配置中改 `official_carriers` 或置 `hide_non_official_carrier: false` 改为保留并标红。
+8. 白名单口径为 2024-07 国铁集团公告与 2025-12 民航局综述（6 家航司双向系统对接）。**白名单是必要条件，不是充分条件**：12306 联运只覆盖 78 个枢纽城市、157 个换乘站、2482 条通达线路，白名单航司的非枢纽组合依然买不到，卡片只写“12306 直连承运人”。
+9. 如决定人工采用，先停止当前抢票，再到 12306 App 空铁联运专区核对相同组合是否属于同一联程产品，并复核价格、余票、行李和退改规则。程序不会购买任何一段，也**不提供空铁自动下单**：12306 空铁只在 App 内成交，脚本侧无可用下单接口。
 
 安装铁路 12306 App 不等于获得可复用的订票 API；本仓库不包含安卓模拟器操作或 App 内部接口调用。
 
@@ -292,7 +294,7 @@ python main.py grab
 普通测试全部离线模拟，不登录、不通知、不下单：
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest test_auth.py test_query.py test_air_rail.py test_flights.py test_transfer.py test_grab.py test_contacts.py test_options.py -v
+.\.venv\Scripts\python.exe -m unittest test_auth.py test_query.py test_air_rail.py test_air_rail_carrier.py test_carriers.py test_flights.py test_flights_carrier.py test_transfer.py test_grab.py test_contacts.py test_options.py -v
 ```
 
 覆盖预售期、票价区段缓存、飞常准真实字段格式、纯机票含税费预算、无库存不通知、官网中转解析和自动翻页、同站／跨站、第二段跨天、下单前精确刷新、官方火车排序、四类方案忽略／恢复、联系人同步、配置脱敏，以及第三方参考不自动下单等逻辑。

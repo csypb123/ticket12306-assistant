@@ -58,6 +58,8 @@ air_rail:
   refresh_seconds: 300
   flight_refresh_seconds: 300 # 每次刷新调用航班和报价两个计费工具
   flight_limit: 100
+  official_carriers: []            # 12306 直连承运人白名单；空表示用内置默认（MU FM CA CZ 9C 3U MF）
+  hide_non_official_carrier: true  # 非白名单承运人方案默认丢弃；false 时保留并标红
   limit: 100
 
 llm:
