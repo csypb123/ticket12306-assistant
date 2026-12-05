@@ -24,12 +24,12 @@
 [hidden] { display: none !important; }
 html { font-size: 16px; }
 body {
-  margin: 0; min-height: 100dvh; background: var(--bg); color: var(--ink);
+  margin: 0; height: 100dvh; background: var(--bg); color: var(--ink);
   font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  line-height: 1.6;
+  line-height: 1.6; display: flex; flex-direction: column;
 }
 .topbar {
-  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap; flex: none;
   padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--line);
   position: sticky; top: 0; z-index: 10;
 }
@@ -44,8 +44,20 @@ body {
 .badge.off .dot { background: var(--err); }
 .layout {
   display: grid; grid-template-columns: 360px 1fr; gap: 20px;
-  max-width: 1440px; margin: 0 auto; padding: 20px 24px 40px;
+  max-width: 1440px; margin: 0 auto; padding: 20px 24px; width: 100%;
+  flex: 1 1 auto; min-height: 0; overflow: hidden;
 }
+/* 左右两栏各自滚动，页面本身不再滚动 */
+.layout > .stack {
+  min-height: 0; overflow-y: auto; overflow-x: hidden;
+  scrollbar-gutter: stable; padding-right: 4px; padding-bottom: 24px;
+  overscroll-behavior: contain;
+}
+.layout > .stack::-webkit-scrollbar { width: 10px; }
+.layout > .stack::-webkit-scrollbar-thumb {
+  background: var(--line); border-radius: 999px; border: 3px solid var(--panel);
+}
+.layout > .stack::-webkit-scrollbar-thumb:hover { background: var(--ink-2); }
 .panel {
   background: var(--panel); border: 1px solid var(--line);
   border-radius: var(--radius); padding: 18px;
@@ -141,7 +153,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   border-radius: 50%; display: inline-block; animation: spin 0.8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+@media (max-width: 960px) {
+  body { display: block; height: auto; min-height: 100dvh; }
+  .layout { grid-template-columns: 1fr; overflow: visible; min-height: 0; padding-bottom: 40px; }
+  .layout > .stack { overflow: visible; padding-right: 0; padding-bottom: 0; scrollbar-gutter: auto; }
+}
 @media (prefers-reduced-motion: reduce) {
   .spinner { animation: none; }
   .btn { transition: none; }

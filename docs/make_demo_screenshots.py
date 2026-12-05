@@ -120,6 +120,12 @@ def main():
             page.click("#queryBtn")
             page.wait_for_function("document.querySelectorAll('#results .train').length === 4")
             page.wait_for_timeout(300)
+            # 控制台默认左右分栏各自滚动、整页不滚动；截图要整页高度，先临时解除固定高度。
+            page.add_style_tag(content="""
+                body { display: block; height: auto; }
+                .layout { overflow: visible; height: auto; }
+                .layout > .stack { overflow: visible; }
+            """)
             page.evaluate("window.scrollTo(0, 0)")
             page.wait_for_timeout(100)
             page.screenshot(path=str(IMAGES / "01-console-demo.png"), full_page=True)
