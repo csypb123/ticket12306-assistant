@@ -69,6 +69,8 @@ air_rail:
                                       # 每城再加 25 积分，置 false 则每城只花 50 积分，卡片显示「价格需下单前复核」
   supplement_max_flights_per_hub: 10  # 每城最多几个航班参与配对，默认 10；
                                       # 只影响产出条数，不影响积分（航班查询按次计费）
+  supplement_trains_per_flight: 3     # 每个航班最多配几趟车（按等待从近到远），默认 3
+  supplement_max_plans_per_hub: 60    # 每个枢纽城最多产出几条组合，默认 60（兜底）
   supplement_query_trains: true       # 车次是否用 12306 直达接口现查，默认 true；
                                       # false = 只用上游给的车次段（通常只有 1 条）
   supplement_train_cache_seconds: 600 # 12306 车次结果缓存秒数，默认 600；命中不重复请求

@@ -30,6 +30,8 @@ def _cfg(**over):
     cfg = {"air_rail": {"api_key": "test", "hide_non_official_carrier": True,
                         "max_wait": 720, "supplement_cross_city_buffer": 90,
                         "supplement_query_trains": False,
+                        "supplement_trains_per_flight": 1,
+                        "supplement_max_plans_per_hub": 60,
                         "supplement_same_hub_buffer": 45,
                         "supplement_max_flights_per_hub": 10}}
     cfg["air_rail"].update(over)
@@ -172,6 +174,31 @@ class SupplementTests(unittest.TestCase):
             plans = find_supplement_plans(_cfg(supplement_max_flights_per_hub=2),
                                           Requirement(), "2026-12-15", _bundle([leg]))
         self.assertEqual([p["legs"][0]["code"] for p in plans], ["MU2", "MU3"])
+
+    def test_each_flight_pairs_with_nearest_trains(self):
+        # 一个航班可以配多趟车，按等待时长从近到远。
+        legs = [_train("G1", "2026-12-15 12:10", "2026-12-15 14:30"),   # 90
+                _train("G2", "2026-12-15 13:10", "2026-12-15 15:30"),   # 150
+                _train("G3", "2026-12-15 14:10", "2026-12-15 16:30"),   # 210
+                _train("G4", "2026-12-15 15:10", "2026-12-15 17:30")]   # 270
+        flights = [_flight("MU1", "2026-12-15 09:00", "2026-12-15 10:40")]
+        with patch("air_rail_supplement.fetch_city_flights", return_value=flights):
+            plans = find_supplement_plans(_cfg(supplement_trains_per_flight=3),
+                                          Requirement(), "2026-12-15", _bundle(legs))
+        self.assertEqual([p["legs"][1]["code"] for p in plans], ["G1", "G2", "G3"])
+        self.assertEqual([p["waits"][0] for p in plans], [90, 150, 210])
+
+    def test_max_plans_per_hub_caps_total(self):
+        legs = [_train("G1", "2026-12-15 12:10", "2026-12-15 14:30"),
+                _train("G2", "2026-12-15 13:10", "2026-12-15 15:30")]
+        flights = [_flight("MU1", "2026-12-15 09:00", "2026-12-15 10:40"),
+                   _flight("MU2", "2026-12-15 09:30", "2026-12-15 11:10")]
+        with patch("air_rail_supplement.fetch_city_flights", return_value=flights):
+            plans = find_supplement_plans(
+                _cfg(supplement_trains_per_flight=2, supplement_max_plans_per_hub=3),
+                Requirement(), "2026-12-15", _bundle(legs))
+        self.assertEqual(len(plans), 3)
+        self.assertEqual([p["waits"][0] for p in plans], sorted(p["waits"][0] for p in plans))
 
     def test_string_false_price_flag_means_no_price_query(self):
         leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")

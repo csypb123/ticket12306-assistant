@@ -17,6 +17,8 @@ log = logging.getLogger("ticket12306.air_rail_supplement")
 DEFAULT_SAME_HUB_BUFFER = 45
 DEFAULT_CROSS_CITY_BUFFER = 90
 DEFAULT_MAX_FLIGHTS = 10
+DEFAULT_TRAINS_PER_FLIGHT = 3
+DEFAULT_MAX_PLANS = 60
 DEFAULT_TRAIN_CACHE_SECONDS = 600
 
 _TRAIN_CACHE = {}
@@ -87,17 +89,17 @@ def _flag(value, default=True):
     return default
 
 
-def _best_pair(flight, train_legs, air_cfg, max_wait):
-    """同一航班可能能接多个车次，取衔接最短的合法车次。"""
-    best = None
+def _best_pairs(flight, train_legs, air_cfg, max_wait, per_flight):
+    """同一航班能接多个车次，按等待时长从近到远取前 per_flight 个。"""
+    pairs = []
     for train_leg in train_legs:
         wait = _wait_minutes(flight, train_leg)
         buffer = buffer_minutes_for(flight, train_leg, air_cfg)
         if wait is None or wait < buffer or wait > max_wait:
             continue
-        if best is None or wait < best[0]:
-            best = (wait, buffer, train_leg)
-    return best
+        pairs.append((wait, buffer, train_leg))
+    pairs.sort(key=lambda item: item[0])
+    return pairs[:max(1, per_flight)]
 
 
 def _airport_key(flight):
@@ -133,6 +135,8 @@ def find_supplement_plans(cfg, req, date, bundle):
     air_cfg = cfg.get("air_rail", {})
     max_wait = _minutes(air_cfg.get("max_wait"), 720)
     limit = _minutes(air_cfg.get("supplement_max_flights_per_hub"), DEFAULT_MAX_FLIGHTS)
+    per_flight = _minutes(air_cfg.get("supplement_trains_per_flight"), DEFAULT_TRAINS_PER_FLIGHT)
+    max_plans = _minutes(air_cfg.get("supplement_max_plans_per_hub"), DEFAULT_MAX_PLANS)
     whitelist = _carrier_whitelist(air_cfg)
     hide_non_official = air_cfg.get("hide_non_official_carrier", True)
     want_price = _flag(air_cfg.get("supplement_flight_price"), True)
@@ -163,16 +167,21 @@ def find_supplement_plans(cfg, req, date, bundle):
         candidates = [f for f in flights
                       if _airport_key(f) and _airport_key(f) not in used_airports.get(city, set())]
         pairs = []
+        flight_best = []
         for flight in candidates:
             carrier = str(flight.get("carrier") or "")
             official = is_official_carrier(carrier, whitelist)
             if not official and hide_non_official:
                 continue
-            best = _best_pair(flight, train_legs, air_cfg, max_wait)
+            best = _best_pairs(flight, train_legs, air_cfg, max_wait, per_flight)
             if best:
-                pairs.append((best[0], flight, best, official))
+                flight_best.append((best[0][0], flight, best, official))
+        flight_best.sort(key=lambda item: item[0])
+        for _, flight, best, official in flight_best[:limit]:
+            for wait, buffer, train_leg in best:
+                pairs.append((wait, flight, buffer, train_leg, official))
         pairs.sort(key=lambda item: item[0])
-        for wait, flight, (_, buffer, train_leg), official in pairs[:limit]:
+        for wait, flight, buffer, train_leg, official in pairs[:max_plans]:
             plans.append(_build_plan(flight, train_leg, wait, buffer, city, official, date,
                                      train_source))
     log.info("枢纽补齐：城市 %d 个，产出 %d 个自建组合", len(train_pool), len(plans))

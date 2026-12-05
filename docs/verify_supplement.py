@@ -35,7 +35,7 @@ from planner import Requirement  # noqa: E402
 DATE = "2026-12-15"
 cfg = yaml.safe_load(open(os.path.join(ROOT, "config.yaml"), encoding="utf-8"))
 cfg["air_rail"].update({"supplement_hubs": True, "supplement_flight_price": True,
-                        "supplement_cross_city_buffer": 90})
+                        "supplement_cross_city_buffer": 120, "supplement_query_trains": True})
 req = Requirement(from_station="沈阳", to_station="台州")
 
 t0 = time.time()
@@ -96,6 +96,8 @@ for city in sorted({p["hub_city"] for p in supplement} | set(bundle["hub_airport
         print(f"   {flight['flight_no']:<7} {flight['to_code']} {flight['start'][11:]}→{flight['arrive'][11:]} {reason}")
 
 print(f"\n=== 结论 ===")
-print("12306 请求次数（必须 0）：", AIR_RAIL_HITS["count"])
+print("12306 直达查询次数（每枢纽 1 次，4 个枢纽应为 4）：", AIR_RAIL_HITS["count"])
+print("火车段来源：", dict(collections.Counter(p["train_source"] for p in supplement)))
+print("用到的车次：", dict(collections.Counter(p["legs"][1]["code"] for p in supplement)))
 print("校验问题：", dict(problems) or "无")
 print(f"本次实际花费约 {50 + 75 * len(bundle['train_pool'])} 积分")
