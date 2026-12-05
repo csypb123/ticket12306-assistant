@@ -712,9 +712,9 @@ function renderResults(job) {
     box.appendChild(card);
   });
   renderTransfers(box, job.transfers, job.transfer_total);
+  renderSupplement(box, job.air_rail_supplement, job.air_rail_supplement_error);
   renderAirRail(box, job.air_rail, job.air_rail_error);
   renderFlights(box, job.flights, job.flight_error);
-  renderSupplement(box, job.air_rail_supplement, job.air_rail_supplement_error);
 }
 
 // ---------- 登录 ----------
