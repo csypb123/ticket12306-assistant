@@ -115,9 +115,13 @@ def requirement_from_trip(trip):
 def check_login_cached():
     if STATE["login_running"]:
         return STATE["login_state"]
-    if time.time() - STATE["login_check_ts"] > 30:
-        _, STATE["login_state"] = restore_session()
-        STATE["login_check_ts"] = time.time()
+    now = time.time()
+    if now - STATE["login_check_ts"] > 30:
+        session, STATE["login_state"] = restore_session()
+        STATE["login_last_reason"] = last_result()["reason"]
+        STATE["login_check_ts"] = now
+        if STATE["login_state"] is True and session is not None:
+            STATE["login_ok_ts"] = now
     return STATE["login_state"]
 
 

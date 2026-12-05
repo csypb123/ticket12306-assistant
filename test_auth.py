@@ -272,7 +272,8 @@ class KeepaliveTests(unittest.TestCase):
 class LoginApiTests(unittest.TestCase):
     def setUp(self):
         self.old_state = dict(server.STATE)
-        server.STATE.update(login_running=False, login_state=None, login_check_ts=0.0)
+        server.STATE.update(login_running=False, login_state=None, login_check_ts=0.0,
+                            login_last_reason="上一次检查失败", login_ok_ts=0.0)
         self.client = server.app.test_client()
 
     def tearDown(self):
@@ -288,9 +289,19 @@ class LoginApiTests(unittest.TestCase):
         thread.assert_not_called()
 
     def test_cached_status_preserves_network_unknown(self):
-        with patch("server.restore_session", return_value=(Mock(), None)):
+        with patch("server.restore_session", return_value=(Mock(), None)), \
+                patch("server.last_result", return_value={"reason": "网络异常"}):
             self.assertIsNone(server.check_login_cached())
         self.assertIsNone(server.STATE["login_state"])
+        self.assertEqual(server.STATE["login_last_reason"], "网络异常")
+
+    def test_successful_cached_status_replaces_stale_failure_reason(self):
+        session = Mock()
+        with patch("server.restore_session", return_value=(session, True)), \
+                patch("server.last_result", return_value={"reason": "当前登录态有效"}):
+            self.assertTrue(server.check_login_cached())
+        self.assertEqual(server.STATE["login_last_reason"], "当前登录态有效")
+        self.assertGreater(server.STATE["login_ok_ts"], 0)
 
 
 class KeepaliveLoopTests(unittest.TestCase):
