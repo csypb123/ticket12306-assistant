@@ -63,6 +63,18 @@ air_rail:
   official_carriers: []            # 12306 直连承运人白名单；空表示用内置默认（MU FM CA CZ 9C 3U MF）
   hide_non_official_carrier: true  # 非白名单承运人方案默认丢弃；false 时保留并标红
   limit: 100
+  supplement_hubs: false              # 枢纽机场补齐（自建组合，非 12306 联程），默认关；
+                                      # 关 = 零额外计费调用，开 = 每个枢纽城市查一次航班（约 50 积分/城）
+  supplement_flight_price: true       # 补齐时是否再查航班报价，默认 true；
+                                      # 每城再加 25 积分，置 false 则每城只花 50 积分，卡片显示「价格需下单前复核」
+  supplement_max_flights_per_hub: 10  # 每城最多几个航班参与配对，默认 10；
+                                      # 只影响产出条数，不影响积分（航班查询按次计费）
+  supplement_pvg_buffer: 120          # 浦东机场到上海各站的接驳缓冲（分钟），默认 120；
+                                      # 留少了容易赶不上车，控制台可直接调整并写回配置文件
+  supplement_cross_city_buffer: 90    # 其它同城跨点（机场与车站不同名）的接驳缓冲，默认 90 分钟
+  supplement_same_hub_buffer: 45      # 机场与车站同名（如虹桥机场到上海虹桥站）的接驳缓冲，默认 45 分钟
+  supplement_refresh_seconds: 900     # 补齐刷新间隔，等同航班结果缓存秒数，默认 900；
+                                      # 缓存命中不重复计费，调小会按比例增加积分消耗
 
 llm:
   api_key: ""
