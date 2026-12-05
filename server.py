@@ -17,6 +17,7 @@ from logging.handlers import RotatingFileHandler
 import yaml
 from flask import Flask, jsonify, request, send_from_directory
 
+from air_rail_supplement import _flag, _minutes
 from auth import (keepalive, last_result, load_session, logout, qr_login,
                   restore_session, save_session_state)
 from grab import _grab_modes, run_grab
@@ -185,6 +186,8 @@ def run_query_job(job_id, cfg, req, date, allow_transfer=False, allow_air_rail=F
     reference_pool = None
     air_future, flight_future = None, None
     air_rail_error, flight_error = None, None
+    air_bundle = None
+    supplement_results, air_rail_supplement_error = [], None
     try:
         # 空铁与纯机票共享飞常准密钥，但各自独立查询、排序和报错。
         if allow_air_rail or allow_flight:
@@ -193,8 +196,8 @@ def run_query_job(job_id, cfg, req, date, allow_transfer=False, allow_air_rail=F
             reference_pool = ThreadPoolExecutor(max_workers=2)
             if allow_air_rail:
                 if has_key:
-                    from air_rail import find_air_rail_plans
-                    air_future = reference_pool.submit(find_air_rail_plans, cfg, req, date)
+                    from air_rail import find_air_rail_bundle
+                    air_future = reference_pool.submit(find_air_rail_bundle, cfg, req, date)
                 else:
                     air_rail_error = "未配置飞常准 API Key，本次未查询空铁"
             if allow_flight:
@@ -256,7 +259,8 @@ def run_query_job(job_id, cfg, req, date, allow_transfer=False, allow_air_rail=F
         air_plans, flight_plans = [], []
         if air_future:
             try:
-                air_plans = air_future.result()
+                air_bundle = air_future.result()
+                air_plans = air_bundle["plans"]
             except Exception as exc:
                 air_rail_error = str(exc)
                 log.warning("空铁查询失败: %s", exc)
@@ -276,6 +280,16 @@ def run_query_job(job_id, cfg, req, date, allow_transfer=False, allow_air_rail=F
             )
         if flight_future and not flight_plans and not flight_error:
             flight_error = "指定日期和城市没有符合当前时间或预算的直飞航班；不含中转联程机票"
+
+        # 自建组合只用上游车次段与新查航班：补齐失败只记原因，不改整次查询结果。
+        if (allow_air_rail and air_bundle is not None
+                and _flag(cfg.get("air_rail", {}).get("supplement_hubs"), False)):
+            try:
+                from air_rail_supplement import find_supplement_plans
+                supplement_results = find_supplement_plans(cfg, req, date, air_bundle)
+            except Exception as exc:
+                supplement_results, air_rail_supplement_error = [], str(exc)
+                log.warning("枢纽补齐失败，本次只返回上游结果: %s", exc)
 
         # 官方火车与第三方参考严格分开，不混合评分，不把报价当作可出票承诺。
         options = [direct_option(t, req, prices_cache) for _, t, _ in ranked]
@@ -336,12 +350,15 @@ def run_query_job(job_id, cfg, req, date, allow_transfer=False, allow_air_rail=F
             flight_results.append(plan)
         JOBS[job_id].update(status="done", results=results, total=len(trains), transfers=transfers,
                             air_rail=air_results, air_rail_error=air_rail_error,
+                            air_rail_supplement=supplement_results,
+                            air_rail_supplement_error=air_rail_supplement_error,
                             flights=flight_results, flight_error=flight_error,
                             transfer_budget_filtered=transfer_budget_filtered,
                             transfer_min_price=transfer_min_price,
                             transfer_total=getattr(client, "last_transfer_total", len(transfer_plans)))
-        log.info("查询完成：直达 %d，火车中转 %d（统一评分），空铁参考 %d，纯机票参考 %d",
-                 len(results), len(transfers), len(air_results), len(flight_results))
+        log.info("查询完成：直达 %d，火车中转 %d（统一评分），空铁参考 %d，纯机票参考 %d，自建组合 %d",
+                 len(results), len(transfers), len(air_results), len(flight_results),
+                 len(supplement_results))
     except Exception as e:
         if reference_pool:
             reference_pool.shutdown(wait=False, cancel_futures=True)
@@ -366,6 +383,24 @@ def _config_names(items):
     return list(dict.fromkeys(name.strip() for name in names if name and name.strip()))
 
 
+def _air_status(cfg):
+    """控制台回填补齐开关与浦东接驳缓冲；字符串 "false"、"150" 都要能读。"""
+    air = cfg.get("air_rail", {})
+    return {"supplement_hubs": _flag(air.get("supplement_hubs"), False),
+            "supplement_pvg_buffer": _minutes(air.get("supplement_pvg_buffer"), 120)}
+
+
+def _apply_supplement_settings(air, body):
+    """写入补齐开关与浦东接驳缓冲，把开关与分钟数统一成 bool/int 后回存。"""
+    if "supplement_hubs" in body:
+        air["supplement_hubs"] = _flag(body.get("supplement_hubs"), False)
+    if str(body.get("supplement_pvg_buffer") or "").strip():
+        minutes = _minutes(body.get("supplement_pvg_buffer"), None)
+        if minutes is not None:
+            air["supplement_pvg_buffer"] = minutes
+    return air
+
+
 @app.get("/api/status")
 def api_status():
     cfg = load_config()
@@ -387,7 +422,8 @@ def api_status():
         "air_rail": {"enabled": bool(air.get("enabled")), "flight_enabled": bool(air.get("flight_enabled")),
                      "has_key": bool(air.get("api_key")),
                      "min_transfer": int(air.get("min_transfer") or 150),
-                     "from_code": air.get("from_code", ""), "to_code": air.get("to_code", "")},
+                     "from_code": air.get("from_code", ""), "to_code": air.get("to_code", ""),
+                     **_air_status(cfg)},
     })
 
 
@@ -497,6 +533,10 @@ def api_save_config():
     if not isinstance(cfg, dict) or not isinstance(cfg.get("trip"), dict) or not isinstance(cfg.get("passengers"), list):
         return jsonify({"error": "配置结构不正确"}), 400
     cfg = _preserve_blank_secrets(cfg, load_config())
+    air = cfg.get("air_rail")
+    if isinstance(air, dict):
+        # 控制台提交的是整份配置，补齐档位就在 air_rail 里，就地归一化后再写盘。
+        _apply_supplement_settings(air, air)
     save_config(cfg)
     log.info("配置已保存（空敏感字段保持原值）")
     return jsonify({"ok": True})
@@ -547,7 +587,8 @@ def api_query():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     job_id = uuid.uuid4().hex[:8]
-    JOBS[job_id] = {"status": "pending", "results": [], "error": None, "created": time.time()}
+    JOBS[job_id] = {"status": "pending", "results": [], "error": None, "created": time.time(),
+                    "air_rail_supplement": [], "air_rail_supplement_error": None}
     threading.Thread(target=run_query_job,
                      args=(job_id, cfg, req, date, bool(body.get("transfer")), bool(body.get("air_rail")),
                            bool(body.get("flight"))),

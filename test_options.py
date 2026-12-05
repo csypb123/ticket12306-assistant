@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import server
+from planner import Requirement
 
 
 class OptionApiTests(unittest.TestCase):
@@ -82,6 +83,41 @@ class OptionApiTests(unittest.TestCase):
         self.assertEqual(self.cfg["air_rail"]["api_key"], "flight-secret")
         self.assertEqual(response.get_json()["air_rail"]["api_key"], "")
 
+    def test_air_status_exposes_supplement_settings(self):
+        cfg = {"air_rail": {"supplement_hubs": True, "supplement_pvg_buffer": 135}}
+        air = server._air_status(cfg)  # 见 Step 3 新增的纯函数
+        self.assertTrue(air["supplement_hubs"])
+        self.assertEqual(air["supplement_pvg_buffer"], 135)
+
+    def test_supplement_settings_saved_as_int(self):
+        cfg = {"air_rail": {}}
+        server._apply_supplement_settings(cfg["air_rail"], {"supplement_hubs": True,
+                                                           "supplement_pvg_buffer": "150"})
+        self.assertTrue(cfg["air_rail"]["supplement_hubs"])
+        self.assertEqual(cfg["air_rail"]["supplement_pvg_buffer"], 150)
+
+    def test_status_reads_supplement_settings_from_config(self):
+        # 控制台要能读到开关与浦东缓冲；字符串 "false" 不能被当成开。
+        self.cfg["air_rail"] = {"supplement_hubs": "false", "supplement_pvg_buffer": "135"}
+        with patch("server.load_config", side_effect=lambda: copy.deepcopy(self.cfg)), \
+                patch("server.check_login_cached", return_value=True):
+            air = server.app.test_client().get("/api/status").get_json()["air_rail"]
+        self.assertFalse(air["supplement_hubs"])
+        self.assertEqual(air["supplement_pvg_buffer"], 135)
+
+    def test_config_post_normalizes_supplement_settings(self):
+        self.cfg["air_rail"] = {"supplement_hubs": False, "supplement_pvg_buffer": 120}
+        submitted = copy.deepcopy(self.cfg)
+        submitted["air_rail"]["supplement_hubs"] = "true"
+        submitted["air_rail"]["supplement_pvg_buffer"] = "150"
+        with patch("server.load_config", side_effect=lambda: copy.deepcopy(self.cfg)), \
+                patch("server.save_config") as save:
+            response = server.app.test_client().post("/api/config", json=submitted)
+        self.assertEqual(response.status_code, 200)
+        saved = save.call_args.args[0]
+        self.assertIs(saved["air_rail"]["supplement_hubs"], True)
+        self.assertEqual(saved["air_rail"]["supplement_pvg_buffer"], 150)
+
     def test_config_post_blank_secret_preserves_original(self):
         self.cfg["air_rail"] = {"api_key": "flight-secret"}
         self.cfg["notify"] = {"email": {"password": "mail-secret"}}
@@ -95,6 +131,56 @@ class OptionApiTests(unittest.TestCase):
         saved = save.call_args.args[0]
         self.assertEqual(saved["air_rail"]["api_key"], "flight-secret")
         self.assertEqual(saved["notify"]["email"]["password"], "mail-secret")
+
+
+class QueryJobSupplementTests(unittest.TestCase):
+    """补齐结果必须单独放进 job 结果，且失败不影响整次查询。"""
+
+    class _FakeClient:
+        last_transfer_total = 0
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def query(self, date, from_station, to_station, purpose=None):
+            return []
+
+        def query_prices(self, *args, **kwargs):
+            return {}
+
+    def _run(self, cfg, supplement):
+        job_id = "supplement-job"
+        server.JOBS[job_id] = {"status": "pending", "results": [], "error": None, "created": 0}
+        cfg = dict(cfg)
+        cfg.setdefault("query", {"min_interval": 0, "max_interval": 0})
+        with patch("server.QueryClient", self._FakeClient), \
+                patch("air_rail.find_air_rail_bundle",
+                      return_value={"plans": [], "train_pool": {}, "hub_airports": {}}), \
+                patch("air_rail_supplement.find_supplement_plans", side_effect=supplement):
+            server.run_query_job(job_id, cfg, Requirement(from_station="沈阳", to_station="台州"),
+                                 "2026-12-15", allow_air_rail=True)
+        return server.JOBS.pop(job_id)
+
+    def test_job_has_supplement_defaults_when_disabled(self):
+        job = self._run({"air_rail": {"api_key": "test", "supplement_hubs": False}},
+                        AssertionError("补齐关闭时不应调用"))
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(job["air_rail_supplement"], [])
+        self.assertIsNone(job["air_rail_supplement_error"])
+
+    def test_job_keeps_main_results_when_supplement_raises(self):
+        job = self._run({"air_rail": {"api_key": "test", "supplement_hubs": True}},
+                        RuntimeError("航班接口超时"))
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(job["air_rail_supplement"], [])
+        self.assertEqual(job["air_rail_supplement_error"], "航班接口超时")
+
+    def test_job_returns_supplement_plans_when_enabled(self):
+        plan = {"kind": "air_rail_supplement", "id": "supp-MU1-G1", "synthetic": True}
+        job = self._run({"air_rail": {"api_key": "test", "supplement_hubs": True}},
+                        lambda *args: [plan])
+        self.assertEqual(job["air_rail_supplement"], [plan])
+        self.assertIsNone(job["air_rail_supplement_error"])
 
 
 if __name__ == "__main__":
