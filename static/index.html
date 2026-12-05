@@ -311,7 +311,12 @@ async function refreshStatus() {
     const s = await r.json();
     $("loginText").textContent = s.login_running ? "等待扫码中…" :
       s.logged_in === true ? "已登录（登录态有效）" :
-      s.logged_in === false ? "未登录" : "登录状态待确认（网络波动不会自动退出）";
+      s.logged_in === false ? "未登录（需重新扫码）" : "登录状态待确认（网络波动不会自动退出）";
+    const loginTip = [s.login_reason || "",
+      s.login_ok_at ? `上次确认有效：${new Date(s.login_ok_at * 1000).toLocaleString()}` : ""]
+      .filter(Boolean).join(" ｜ ");
+    $("loginBadge").title = loginTip;
+    $("loginText").title = loginTip;
     $("loginBadge").className = "badge " + (s.logged_in === true ? "on" : "off");
     $("loginBtn").disabled = s.login_running;
     $("grabText").textContent = s.grabbing ? "抢票进行中" : "未在抢票";

@@ -20,6 +20,8 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = os.path.join(BASE_DIR, "storage_state.json")
 LOGIN_URL = "https://kyfw.12306.cn/otn/resources/login.html"
 CHECK_USER_URL = "https://kyfw.12306.cn/otn/login/checkUser"
+UAMTK_URL = "https://kyfw.12306.cn/passport/web/auth/uamtk"
+UAMAUTH_URL = "https://kyfw.12306.cn/otn/uamauthclient"
 HOME_URL = "https://kyfw.12306.cn/otn/view/index.html"
 
 HEADERS = {
@@ -36,17 +38,67 @@ CHECK_HEADERS = {
 # 状态页、联系人同步和抢票共用内存会话，避免不同 Cookie 副本互相覆盖。
 _STATE_LOCK = threading.RLock()
 _SESSION_CACHE = None
+# 最近一次检查的结论；只含可读原因，不含任何 Cookie 值。
+_LAST_RESULT = {"status": None, "reason": "尚未检查登录态"}
+
+
+def last_result():
+    """返回最近一次登录态检查的 (状态, 原因)，供控制台展示与日志诊断。"""
+    return dict(_LAST_RESULT)
+
+
+def _record(status, reason):
+    _LAST_RESULT.update(status=status, reason=reason)
+    return status
+
+
+def _dedupe_cookies(cookies):
+    """同名同域同值只留一条，保留路径更具体的那条（请求头里也是它先发）。
+
+    官网续期会在 / 和 /otn 各留一份 tk，两个值一旦不同，服务端只会读先发的那条，
+    新令牌就被旧值盖住了。
+    """
+    kept, seen = [], {}
+    for cookie in cookies:
+        key = (cookie.get("name"), cookie.get("domain"), cookie.get("value"))
+        index = seen.get(key)
+        if index is None:
+            seen[key] = len(kept)
+            kept.append(cookie)
+            continue
+        if len(cookie.get("path", "/")) > len(kept[index].get("path", "/")):
+            kept[index] = cookie
+    return kept
 
 
 def cookies_to_session(state, session=None):
     """把 Playwright storage_state 里的 Cookie 灌进 requests.Session。"""
     session = session or requests.Session()
     session.headers.update(HEADERS)
-    for cookie in state.get("cookies", []):
+    for cookie in _dedupe_cookies(state.get("cookies", [])):
         session.cookies.set(
             cookie["name"], cookie["value"], domain=cookie.get("domain"),
             path=cookie.get("path", "/"))
     return session
+
+
+def _keep_most_specific(session, name):
+    """同名 Cookie 只留路径最具体的那条：它就是请求时排在最前、服务端真正读到的那条。"""
+    matches = [cookie for cookie in session.cookies if cookie.name == name]
+    if len(matches) < 2:
+        return
+    keep = max(matches, key=lambda cookie: len(cookie.path or "/"))
+    for cookie in matches:
+        if cookie is not keep:
+            session.cookies.clear(cookie.domain, cookie.path, cookie.name)
+
+
+def _set_cookie_single(session, name, value, domain="kyfw.12306.cn", path="/"):
+    """同名 Cookie 只留一条：先清掉其它路径上的旧副本，再写入新值。"""
+    for cookie in list(session.cookies):
+        if cookie.name == name:
+            session.cookies.clear(cookie.domain, cookie.path, cookie.name)
+    session.cookies.set(name, value, domain=domain, path=path)
 
 
 def _state_signature():
@@ -100,6 +152,13 @@ def save_session_state(session, state=None):
             (c.get("name"), c.get("domain"), c.get("path", "/")): dict(c)
             for c in state.get("cookies", [])
         }
+        # 内存会话里出现过的 Cookie 名称以内存为准：官网删掉或合并掉的旧副本不能从磁盘复活。
+        session_keys = {(cookie.name, cookie.domain or "kyfw.12306.cn", cookie.path or "/")
+                        for cookie in session.cookies}
+        session_names = {key[0] for key in session_keys}
+        for key in list(saved):
+            if key[0] in session_names and key not in session_keys:
+                del saved[key]
         for cookie in session.cookies:
             domain = cookie.domain or "kyfw.12306.cn"
             path = cookie.path or "/"
@@ -122,10 +181,10 @@ def save_session_state(session, state=None):
                 item.setdefault("sameSite", "Lax")
             saved[key] = item
         now = time.time()
-        state["cookies"] = [
+        state["cookies"] = _dedupe_cookies([
             item for item in saved.values()
             if float(item.get("expires", -1)) <= 0 or float(item["expires"]) > now
-        ]
+        ])
         state.setdefault("origins", [])
         _write_state(state)
 
@@ -155,33 +214,70 @@ def check_login(session):
         return None
 
 
-def refresh_login(session):
-    """使用官网 SSO 换取新的车票页令牌；护照会话也失效才返回 False。"""
+def _sso_renew(session):
+    """用官方 SSO 换新 tk；返回 (状态, 原因)，原因只用于日志、不含任何敏感值。"""
     try:
         response = session.post(
-            "https://kyfw.12306.cn/passport/web/auth/uamtk", data={"appid": "otn"},
-            timeout=10, headers={**CHECK_HEADERS, "Referer": "https://kyfw.12306.cn/passport/web/login"})
+            UAMTK_URL, data={"appid": "otn"}, timeout=10,
+            headers={**CHECK_HEADERS, "Referer": "https://kyfw.12306.cn/passport/web/login"})
         response.raise_for_status()
         payload = response.json()
-        token = payload.get("newapptk")
-        if payload.get("result_code") != 0 or not token:
-            return False
-        response = session.post(
-            "https://kyfw.12306.cn/otn/uamauthclient", data={"tk": token},
-            timeout=10, headers=CHECK_HEADERS)
-        response.raise_for_status()
-        payload = response.json()
-        app_token = payload.get("apptk")
-        if payload.get("result_code") != 0 or not app_token or not payload.get("username"):
-            return False
-        session.cookies.set("tk", app_token, domain="kyfw.12306.cn", path="/")
-        status = check_login(session)
-        if status is True:
-            log.info("已通过 12306 官方 SSO 自动续期，无需扫码")
-        return status
     except Exception as exc:
-        log.info("12306 SSO 自动续期暂时不可用：%s", type(exc).__name__)
-        return None
+        return None, f"uamtk 网络异常：{type(exc).__name__}"
+    if payload.get("result_code") != 0 or not payload.get("newapptk"):
+        return False, (
+            "passport 会话已被官网判定未登录（result_code=%s）：多为手机 App 等其它设备"
+            "登录顶掉，或闲置超过官网时限" % payload.get("result_code"))
+    try:
+        response = session.post(
+            UAMAUTH_URL, data={"tk": payload["newapptk"]}, timeout=10, headers=CHECK_HEADERS)
+        response.raise_for_status()
+        payload = response.json()
+    except Exception as exc:
+        return None, f"uamauthclient 网络异常：{type(exc).__name__}"
+    token = payload.get("apptk")
+    if payload.get("result_code") != 0 or not token or not payload.get("username"):
+        return False, f"车票页令牌握手被拒绝（result_code={payload.get('result_code')}）"
+    _set_cookie_single(session, "tk", token)
+    status = check_login(session)
+    # 官网会在续期响应里再回写一条 /otn 的 tk，只保留服务端实际读到的那条。
+    _keep_most_specific(session, "tk")
+    if status is True:
+        return True, "已通过官方 SSO 换新 tk"
+    if status is None:
+        return None, "已换新 tk，但网络异常、暂不能确认登录态"
+    return False, "已换新 tk，但官网仍判定未登录"
+
+
+def refresh_login(session):
+    """使用官网 SSO 换取新的车票页令牌；护照会话也失效才返回 False。"""
+    status, reason = _sso_renew(session)
+    if status is True:
+        log.info("已通过 12306 官方 SSO 自动续期，无需扫码")
+    elif status is False:
+        log.info("12306 SSO 明确拒绝续期：%s", reason)
+    else:
+        log.info("12306 SSO 自动续期暂时不可用（网络异常）")
+    _record(status, reason)
+    return status
+
+
+def keepalive(session):
+    """主动保活：即使 tk 仍有效，也先握手 passport 换新 tk，避免闲置被动过期。
+
+    返回 (状态, 原因)：True=已续期，False=官网明确拒绝（只能重新扫码），
+    None=网络异常、暂无法确认（保留现有会话，不要求扫码）。
+    """
+    status, reason = _sso_renew(session)
+    if status is not None:
+        return status, reason
+    # SSO 只是网络不通，不等于退出：再单独确认一次车票页登录态。
+    fallback = check_login(session)
+    if fallback is True:
+        return True, "SSO 暂时不可用，但车票页登录态仍有效"
+    if fallback is False:
+        return False, "车票页登录态已失效，且 SSO 暂时不可用"
+    return None, "网络异常，暂时无法确认登录态（已保留现有会话）"
 
 
 def restore_session():
@@ -190,6 +286,7 @@ def restore_session():
     with _STATE_LOCK:
         if not os.path.exists(STATE_FILE):
             _SESSION_CACHE = None
+            _record(False, "本地没有登录态文件，需要扫码登录")
             return None, False
         signature = _state_signature()
         try:
@@ -202,11 +299,18 @@ def restore_session():
         except Exception as exc:
             _SESSION_CACHE = None
             log.warning("读取登录态失败，需要重新扫码：%s", type(exc).__name__)
+            _record(False, "读取登录态失败（文件损坏或被占用），需要重新扫码")
             return None, False
 
         status = check_login(session)
-        if status is False:
+        if status is True:
+            reason = "本地登录态有效，免扫码"
+        elif status is None:
+            reason = "网络异常，暂时无法确认登录态（已保留现有会话）"
+        else:
+            # refresh_login 会把 SSO 的具体结论（拒绝/网络）写进 _LAST_RESULT。
             status = refresh_login(session)
+            reason = _LAST_RESULT["reason"]
         try:
             # checkUser / SSO 会轮换 Cookie，必须立即保存最新副本。
             save_session_state(session)
@@ -214,13 +318,14 @@ def restore_session():
             # 内存会话仍可使用，但应明确记录持久化失败，便于诊断。
             log.warning("登录 Cookie 回写失败：%s", type(exc).__name__)
         _cache_session(session)
+        _record(status, reason)
         if status is True:
             log.info("本地登录态有效，免扫码")
             return session, True
         if status is None:
             log.warning("官网暂时无法确认登录态；保留现有会话，不触发重复扫码")
             return session, None
-        log.info("官网已明确判定本地登录态和 SSO 均失效，需要重新扫码")
+        log.info("官网已明确判定本地登录态和 SSO 均失效，需要重新扫码：%s", reason)
         return None, False
 
 

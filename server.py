@@ -12,11 +12,13 @@ import sys
 import threading
 import time
 import uuid
+from logging.handlers import RotatingFileHandler
 
 import yaml
 from flask import Flask, jsonify, request, send_from_directory
 
-from auth import load_session, qr_login, restore_session
+from auth import (keepalive, last_result, load_session, qr_login, restore_session,
+                  save_session_state)
 from grab import _grab_modes, run_grab
 from order import OrderClient
 from planner import (Requirement, air_rail_option, direct_option, filter_and_score, flight_option,
@@ -25,6 +27,9 @@ from query import QueryClient, segment_key, validate_query_date
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "config.yaml")
+LOG_FILE = os.path.join(BASE_DIR, "logs", "app.log")
+# 主动保活间隔：不等 tk 过期就握手 passport，避免闲置数小时后被动掉线。
+KEEPALIVE_SECONDS = int(os.environ.get("LOGIN_KEEPALIVE_SECONDS", "600"))
 
 # ---------- 全局状态 ----------
 STATE = {
@@ -33,6 +38,8 @@ STATE = {
     "grab_thread": None,
     "login_state": None,     # True/False/None(未知)
     "login_check_ts": 0.0,
+    "login_last_reason": "",  # 最近一次保活结论，用于诊断而非凭猜测
+    "login_ok_ts": 0.0,        # 最近一次确认登录有效的时间
     "login_running": False,
 }
 JOBS = {}                  # job_id -> {status, results, error, created}
@@ -55,14 +62,30 @@ class WebLogHandler(logging.Handler):
 
 
 def setup_web_logging():
+    """内存日志（页面实时看）+ 落盘日志（事后查“什么时候、因为什么掉的”）。"""
     logging.getLogger("werkzeug").setLevel(logging.WARNING)  # 屏蔽 HTTP 请求日志噪音
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
     handler = WebLogHandler()
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    handler.setFormatter(formatter)
     root = logging.getLogger()
     root.setLevel(logging.INFO)
+    added = [handler]
     root.addHandler(handler)
     if not any(isinstance(h, logging.StreamHandler) for h in root.handlers):
-        root.addHandler(logging.StreamHandler())
+        stream = logging.StreamHandler()
+        stream.setFormatter(formatter)
+        root.addHandler(stream)
+        added.append(stream)
+    try:
+        os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
+        file_handler = RotatingFileHandler(
+            LOG_FILE, maxBytes=2 * 1024 * 1024, backupCount=5, encoding="utf-8")
+        file_handler.setFormatter(formatter)
+        root.addHandler(file_handler)
+        added.append(file_handler)
+    except OSError as exc:
+        log.warning("日志文件不可写，仅保留内存日志：%s", type(exc).__name__)
+    return added
 
 
 def load_config():
@@ -96,6 +119,59 @@ def check_login_cached():
         _, STATE["login_state"] = restore_session()
         STATE["login_check_ts"] = time.time()
     return STATE["login_state"]
+
+
+def keepalive_login():
+    """保活一轮：主动换新 tk 并回写登录态，同时记录结论与上次成功时间。"""
+    if STATE["grabbing"]:
+        # 抢票线程自己在高频访问官网，不需要再叠一层续期，以免与下单请求抢 tk。
+        return STATE["login_state"]
+    session, _ = restore_session()
+    now = time.time()
+    if session is None:
+        STATE.update(login_state=False,
+                     login_last_reason=last_result()["reason"]
+                     or "本地无可用登录态，需要重新扫码")
+        STATE["login_check_ts"] = now
+        log.warning("登录保活终止：%s", STATE["login_last_reason"])
+        return False
+    status, reason = keepalive(session)
+    try:
+        save_session_state(session)
+    except Exception as exc:
+        log.warning("保活后回写登录态失败：%s", type(exc).__name__)
+    previous_ok = STATE.get("login_ok_ts") or 0.0
+    STATE["login_state"] = status
+    STATE["login_last_reason"] = reason
+    STATE["login_check_ts"] = now
+    if status is True:
+        STATE["login_ok_ts"] = now
+        log.info("登录保活成功：%s", reason)
+    else:
+        gap = "未知" if not previous_ok else f"{(now - previous_ok) / 3600:.1f}"
+        log.warning("登录保活未成功：%s（距上次确认有效 %s 小时）", reason, gap)
+    return status
+
+
+def start_login_keepalive(interval=None, stop=None):
+    """后台线程：定期主动续期，不依赖浏览器标签页是否打开。"""
+    interval = KEEPALIVE_SECONDS if interval is None else interval
+    stop = stop or threading.Event()
+
+    def loop():
+        log.info("登录保活线程启动，间隔 %s 秒", interval)
+        while not stop.is_set():
+            try:
+                keepalive_login()
+            except Exception as exc:
+                log.warning("登录保活异常：%s", type(exc).__name__)
+            if stop.is_set():
+                break
+            time.sleep(interval)
+
+    thread = threading.Thread(target=loop, daemon=True, name="login-keepalive")
+    thread.start()
+    return thread
 
 
 # ---------- 查询任务 ----------
@@ -293,6 +369,8 @@ def api_status():
     return jsonify({
         "logged_in": check_login_cached(),
         "login_running": STATE["login_running"],
+        "login_reason": STATE["login_last_reason"],
+        "login_ok_at": STATE["login_ok_ts"],
         "grabbing": STATE["grabbing"],
         "contacts": _config_names(cfg.get("contacts", [])),
         "passengers": _config_names(cfg.get("passengers", [])),
@@ -579,6 +657,7 @@ def main():
         if a == "--port" and i + 1 < len(args):
             port = int(args[i + 1])
     log.info("Web 控制台启动: http://%s:%d", host, port)
+    start_login_keepalive()
     app.run(host=host, port=port, debug=False, threaded=True)
 
 
