@@ -1,0 +1,130 @@
+# -*- coding: utf-8 -*-
+"""枢纽机场补齐：用新查的航班与上游已有车次段自建空铁组合。
+
+不查询 12306，不冒充官方联程产品，只作为「自建组合」参考。
+"""
+import datetime
+import logging
+
+from air_rail import _carrier_whitelist, _parse_dt
+from carriers import carrier_label, is_official_carrier
+from flights import fetch_city_flights
+
+log = logging.getLogger("ticket12306.air_rail_supplement")
+
+DEFAULT_SAME_HUB_BUFFER = 45
+DEFAULT_CROSS_CITY_BUFFER = 90
+DEFAULT_PVG_BUFFER = 120
+DEFAULT_MAX_FLIGHTS = 10
+
+
+def _minutes(value, default):
+    """控制台可能把分钟数写成字符串，转换失败回退默认值。"""
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _airport_key(flight):
+    return str(flight.get("to_code") or "").upper()
+
+
+def buffer_minutes_for(flight, train_leg, air_cfg):
+    """机场到车站的接驳缓冲：同名枢纽 > 浦东 > 同城跨点。"""
+    airport = str(flight.get("to") or "").replace("国际机场", "").replace("机场", "")
+    station = str(train_leg.get("from") or "").replace("站", "")
+    if airport and station and (airport == station or station.startswith(airport)):
+        return _minutes(air_cfg.get("supplement_same_hub_buffer"), DEFAULT_SAME_HUB_BUFFER)
+    if _airport_key(flight) == "PVG" or "浦东" in str(flight.get("to") or ""):
+        return _minutes(air_cfg.get("supplement_pvg_buffer"), DEFAULT_PVG_BUFFER)
+    return _minutes(air_cfg.get("supplement_cross_city_buffer"), DEFAULT_CROSS_CITY_BUFFER)
+
+
+def _wait_minutes(flight, train_leg):
+    """航班落地到火车发车的分钟数；跨过午夜按次日发车算，不出现负等待。"""
+    arrive = _parse_dt(flight["arrive"], flight["arrive"][:10])
+    depart = _parse_dt(train_leg["start_text"], train_leg["start_text"][:10])
+    if not arrive or not depart:
+        return None
+    while depart < arrive:
+        depart += datetime.timedelta(days=1)
+    return int((depart - arrive).total_seconds() // 60)
+
+
+def find_supplement_plans(cfg, req, date, bundle):
+    """按枢纽城市把上游没用到的机场补出来，返回独立的自建组合列表。
+
+    火车段全部沿用上游返回的车次段，不产生任何 12306 请求；某个城市航班查询
+    失败只跳过该城市，不影响其它城市与上游结果。
+    """
+    air_cfg = cfg.get("air_rail", {})
+    max_wait = _minutes(air_cfg.get("max_wait"), 720)
+    limit = _minutes(air_cfg.get("supplement_max_flights_per_hub"), DEFAULT_MAX_FLIGHTS)
+    whitelist = _carrier_whitelist(air_cfg)
+    hide_non_official = air_cfg.get("hide_non_official_carrier", True)
+    want_price = bool(air_cfg.get("supplement_flight_price", True))
+    train_pool = bundle.get("train_pool") or {}
+    used_airports = {city: {str(code).upper() for code in codes}
+                     for city, codes in (bundle.get("hub_airports") or {}).items()}
+    plans = []
+    for city, train_legs in train_pool.items():
+        if not train_legs:
+            log.info("枢纽 %s 上游没有车次段，跳过补齐", city)
+            continue
+        try:
+            flights = fetch_city_flights(cfg, date, req.from_station, city, want_price=want_price)
+        except Exception as exc:
+            log.warning("枢纽 %s 航班查询失败，跳过补齐: %s", city, exc)
+            continue
+        candidates = [f for f in flights
+                      if _airport_key(f) and _airport_key(f) not in used_airports.get(city, set())]
+        kept = 0
+        for flight in candidates:
+            if kept >= limit:
+                break
+            for train_leg in train_legs:
+                wait = _wait_minutes(flight, train_leg)
+                buffer = buffer_minutes_for(flight, train_leg, air_cfg)
+                if wait is None or wait < buffer or wait > max_wait:
+                    continue
+                carrier = str(flight.get("carrier") or "")
+                official = is_official_carrier(carrier, whitelist)
+                if not official and hide_non_official:
+                    continue
+                plans.append(_build_plan(flight, train_leg, wait, buffer, city,
+                                         official, date))
+                kept += 1
+                break
+    log.info("枢纽补齐：城市 %d 个，产出 %d 个自建组合", len(train_pool), len(plans))
+    return plans
+
+
+def _build_plan(flight, train_leg, wait, buffer, city, official, date):
+    start = flight["start"]
+    arrive = train_leg["arrive_text"]
+    flight_leg = {
+        "kind": "flight", "code": flight["flight_no"], "from": flight["from"],
+        "to": flight["to"], "start_text": start, "arrive_text": flight["arrive"],
+        "price": flight.get("total_price"), "seat": flight.get("cabin") or "",
+        "from_city": "", "to_city": "", "airline": flight.get("airline") or "",
+        "to_code": _airport_key(flight),
+    }
+    train_out = dict(train_leg)
+    plan = {
+        "kind": "air_rail_supplement", "id": f"supp-{flight['flight_no']}-{train_leg['code']}-{date}",
+        "synthetic": True, "reused_train_leg": True,
+        "from": flight_leg["from"], "to": train_out["to"],
+        "start": start, "arrive": arrive,
+        "total": int((_parse_dt(arrive, date) - _parse_dt(start, date)).total_seconds() // 60),
+        "waits": [wait], "total_price": flight.get("total_price"), "legs": [flight_leg, train_out],
+        "hub_city": city, "hub_airport": flight.get("to") or "", "board_station": train_out["from"],
+        "buffer_minutes": buffer,
+        "carriers": [flight.get("carrier")] if flight.get("carrier") else [],
+        "carrier_labels": [carrier_label(flight.get("carrier") or "")
+                           if flight.get("carrier") else ""],
+        "official_carrier": official, "score": None,
+    }
+    if not official:
+        plan["hidden_by_carrier"] = True
+    return plan

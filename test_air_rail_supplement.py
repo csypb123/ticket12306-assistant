@@ -1,0 +1,105 @@
+# -*- coding: utf-8 -*-
+"""枢纽机场补齐的离线测试：不访问任何真实接口。"""
+import unittest
+from unittest.mock import patch
+
+from air_rail_supplement import buffer_minutes_for, find_supplement_plans
+from planner import Requirement
+
+
+def _train(code, dep, arr, from_station="上海虹桥", to_station="台州"):
+    return {"kind": "train", "code": code, "from": from_station, "to": to_station,
+            "start_text": dep, "arrive_text": arr, "price": 200.0, "seat": "二等座",
+            "from_city": "", "to_city": "", "airline": ""}
+
+
+def _flight(no, dep, arr, to_code="PVG", to="上海浦东", price=500.0, carrier="MU"):
+    return {"kind": "flight", "flight_no": no, "from": "沈阳桃仙", "to": to,
+            "from_code": "SHE", "to_code": to_code, "start": dep, "arrive": arr,
+            "total_price": price, "carrier": carrier, "airline": "中国东方航空股份有限公司"}
+
+
+def _bundle(train_legs=(), airports=("SHA",)):
+    return {"plans": [],
+            "train_pool": {"SHA": list(train_legs)},
+            "hub_airports": {"SHA": set(airports)}}
+
+
+def _cfg(**over):
+    cfg = {"air_rail": {"api_key": "test", "hide_non_official_carrier": True,
+                        "max_wait": 720, "supplement_pvg_buffer": 120,
+                        "supplement_cross_city_buffer": 90,
+                        "supplement_same_hub_buffer": 45,
+                        "supplement_max_flights_per_hub": 10}}
+    cfg["air_rail"].update(over)
+    return cfg
+
+
+class SupplementTests(unittest.TestCase):
+    def test_pairs_pvg_flight_with_upstream_train_when_buffer_met(self):
+        leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
+        flights = [_flight("MU5602", "2026-12-15 09:15", "2026-12-15 11:40")]
+        with patch("air_rail_supplement.fetch_city_flights", return_value=flights):
+            plans = find_supplement_plans(_cfg(), Requirement(from_station="沈阳", to_station="台州"),
+                                          "2026-12-15", _bundle([leg]))
+        self.assertEqual(len(plans), 1)
+        plan = plans[0]
+        self.assertEqual(plan["kind"], "air_rail_supplement")
+        self.assertTrue(plan["synthetic"])
+        self.assertEqual(plan["waits"], [340])
+        self.assertEqual(plan["buffer_minutes"], 120)
+        self.assertEqual([l["code"] for l in plan["legs"]], ["MU5602", "G7585"])
+        self.assertEqual(plan["total_price"], 500.0)
+
+    def test_buffer_boundary_equal_passes_one_minute_short_fails(self):
+        leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
+        exact = [_flight("MU1", "2026-12-15 13:00", "2026-12-15 15:20")]   # 120 分钟
+        short = [_flight("MU2", "2026-12-15 13:00", "2026-12-15 15:21")]   # 119 分钟
+        with patch("air_rail_supplement.fetch_city_flights", return_value=exact):
+            self.assertEqual(len(find_supplement_plans(_cfg(), Requirement(), "2026-12-15",
+                                                       _bundle([leg]))), 1)
+        with patch("air_rail_supplement.fetch_city_flights", return_value=short):
+            self.assertEqual(find_supplement_plans(_cfg(), Requirement(), "2026-12-15",
+                                                   _bundle([leg])), [])
+
+    def test_overnight_train_counts_as_next_day(self):
+        leg = _train("K1", "2026-12-16 06:00", "2026-12-16 12:00")
+        flights = [_flight("MU3", "2026-12-15 23:00", "2026-12-16 00:30")]
+        with patch("air_rail_supplement.fetch_city_flights", return_value=flights):
+            plans = find_supplement_plans(_cfg(), Requirement(), "2026-12-15", _bundle([leg]))
+        self.assertEqual(len(plans), 1)
+        self.assertEqual(plans[0]["waits"], [330])
+
+    def test_ignores_airports_upstream_already_used(self):
+        leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
+        flights = [_flight("MU5682", "2026-12-15 13:00", "2026-12-15 15:45", to_code="SHA",
+                           to="上海虹桥机场")]
+        with patch("air_rail_supplement.fetch_city_flights", return_value=flights):
+            plans = find_supplement_plans(_cfg(), Requirement(), "2026-12-15", _bundle([leg]))
+        self.assertEqual(plans, [])
+
+    def test_string_buffer_from_console_is_accepted(self):
+        leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
+        flights = [_flight("MU1", "2026-12-15 13:00", "2026-12-15 15:20")]
+        cfg = _cfg(supplement_pvg_buffer="120")
+        with patch("air_rail_supplement.fetch_city_flights", return_value=flights):
+            plans = find_supplement_plans(cfg, Requirement(), "2026-12-15", _bundle([leg]))
+        self.assertEqual(plans[0]["buffer_minutes"], 120)
+        self.assertEqual(buffer_minutes_for(flights[0], leg, cfg["air_rail"]), 120)
+
+    def test_never_queries_12306(self):
+        leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
+        with patch("air_rail_supplement.fetch_city_flights", return_value=[]), \
+                patch("query.QueryClient", side_effect=AssertionError("不应查询 12306")):
+            find_supplement_plans(_cfg(), Requirement(), "2026-12-15", _bundle([leg]))
+
+    def test_city_without_train_legs_is_skipped(self):
+        with patch("air_rail_supplement.fetch_city_flights") as fetch:
+            plans = find_supplement_plans(_cfg(), Requirement(), "2026-12-15",
+                                          {"plans": [], "train_pool": {}, "hub_airports": {}})
+        self.assertEqual(plans, [])
+        fetch.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
