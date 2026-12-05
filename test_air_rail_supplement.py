@@ -27,8 +27,7 @@ def _bundle(train_legs=(), airports=("SHA",)):
 
 def _cfg(**over):
     cfg = {"air_rail": {"api_key": "test", "hide_non_official_carrier": True,
-                        "max_wait": 720, "supplement_pvg_buffer": 120,
-                        "supplement_cross_city_buffer": 90,
+                        "max_wait": 720, "supplement_cross_city_buffer": 90,
                         "supplement_same_hub_buffer": 45,
                         "supplement_max_flights_per_hub": 10}}
     cfg["air_rail"].update(over)
@@ -47,14 +46,14 @@ class SupplementTests(unittest.TestCase):
         self.assertEqual(plan["kind"], "air_rail_supplement")
         self.assertTrue(plan["synthetic"])
         self.assertEqual(plan["waits"], [340])
-        self.assertEqual(plan["buffer_minutes"], 120)
+        self.assertEqual(plan["buffer_minutes"], 90)
         self.assertEqual([l["code"] for l in plan["legs"]], ["MU5602", "G7585"])
         self.assertEqual(plan["total_price"], 500.0)
 
     def test_buffer_boundary_equal_passes_one_minute_short_fails(self):
         leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
-        exact = [_flight("MU1", "2026-12-15 13:00", "2026-12-15 15:20")]   # 120 分钟
-        short = [_flight("MU2", "2026-12-15 13:00", "2026-12-15 15:21")]   # 119 分钟
+        exact = [_flight("MU1", "2026-12-15 13:00", "2026-12-15 15:50")]   # 90 分钟
+        short = [_flight("MU2", "2026-12-15 13:00", "2026-12-15 15:51")]   # 89 分钟
         with patch("air_rail_supplement.fetch_city_flights", return_value=exact):
             self.assertEqual(len(find_supplement_plans(_cfg(), Requirement(), "2026-12-15",
                                                        _bundle([leg]))), 1)
@@ -80,12 +79,25 @@ class SupplementTests(unittest.TestCase):
 
     def test_string_buffer_from_console_is_accepted(self):
         leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
-        flights = [_flight("MU1", "2026-12-15 13:00", "2026-12-15 15:20")]
-        cfg = _cfg(supplement_pvg_buffer="120")
+        flights = [_flight("MU1", "2026-12-15 13:30", "2026-12-15 15:50")]   # 90 分钟
+        cfg = _cfg(supplement_cross_city_buffer="90")
         with patch("air_rail_supplement.fetch_city_flights", return_value=flights):
             plans = find_supplement_plans(cfg, Requirement(), "2026-12-15", _bundle([leg]))
-        self.assertEqual(plans[0]["buffer_minutes"], 120)
-        self.assertEqual(buffer_minutes_for(flights[0], leg, cfg["air_rail"]), 120)
+        self.assertEqual(plans[0]["buffer_minutes"], 90)
+        self.assertEqual(buffer_minutes_for(flights[0], leg, cfg["air_rail"]), 90)
+
+    def test_pvg_is_not_special_cased_any_more(self):
+        # 浦东走通用同城跨点规则：90 分钟过、89 分钟不过。
+        leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
+        exact = [_flight("MU1", "2026-12-15 13:30", "2026-12-15 15:50")]   # 90 分钟
+        short = [_flight("MU2", "2026-12-15 13:30", "2026-12-15 15:51")]   # 89 分钟
+        for flights, expected in ((exact, 1), (short, 0)):
+            with patch("air_rail_supplement.fetch_city_flights", return_value=flights):
+                self.assertEqual(len(find_supplement_plans(_cfg(), Requirement(), "2026-12-15",
+                                                           _bundle([leg]))), expected)
+        # 同名枢纽仍然更宽松
+        same_hub = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10", from_station="上海浦东")
+        self.assertEqual(buffer_minutes_for(exact[0], same_hub, _cfg()["air_rail"]), 45)
 
     def test_never_queries_12306(self):
         leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
@@ -103,7 +115,7 @@ class SupplementTests(unittest.TestCase):
     def test_limit_keeps_shortest_waits_not_api_order(self):
         leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
         flights = [_flight("MU1", "2026-12-15 09:00", "2026-12-15 11:00"),   # 380 分钟
-                   _flight("MU2", "2026-12-15 13:00", "2026-12-15 15:00"),   # 140 分钟
+                   _flight("MU2", "2026-12-15 13:30", "2026-12-15 15:40"),   # 100 分钟
                    _flight("MU3", "2026-12-15 12:00", "2026-12-15 14:00")]   # 200 分钟
         with patch("air_rail_supplement.fetch_city_flights", return_value=flights):
             plans = find_supplement_plans(_cfg(supplement_max_flights_per_hub=2),

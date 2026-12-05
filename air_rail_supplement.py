@@ -14,7 +14,6 @@ log = logging.getLogger("ticket12306.air_rail_supplement")
 
 DEFAULT_SAME_HUB_BUFFER = 45
 DEFAULT_CROSS_CITY_BUFFER = 90
-DEFAULT_PVG_BUFFER = 120
 DEFAULT_MAX_FLIGHTS = 10
 
 
@@ -60,13 +59,11 @@ def _airport_key(flight):
 
 
 def buffer_minutes_for(flight, train_leg, air_cfg):
-    """机场到车站的接驳缓冲：同名枢纽 > 浦东 > 同城跨点。"""
+    """机场到车站的接驳缓冲：机场与车站同名更宽松，其余走统一的通用缓冲。"""
     airport = str(flight.get("to") or "").replace("国际机场", "").replace("机场", "")
     station = str(train_leg.get("from") or "").replace("站", "")
     if airport and station and (airport == station or station.startswith(airport)):
         return _minutes(air_cfg.get("supplement_same_hub_buffer"), DEFAULT_SAME_HUB_BUFFER)
-    if _airport_key(flight) == "PVG" or "浦东" in str(flight.get("to") or ""):
-        return _minutes(air_cfg.get("supplement_pvg_buffer"), DEFAULT_PVG_BUFFER)
     return _minutes(air_cfg.get("supplement_cross_city_buffer"), DEFAULT_CROSS_CITY_BUFFER)
 
 

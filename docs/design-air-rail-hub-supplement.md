@@ -28,12 +28,12 @@
 5. **承运人白名单**：与现有空铁一致，默认丢弃非 12306 直连承运人。
 6. **数量上限**：每个城市最多 `supplement_max_flights_per_hub` 个航班参与配对，避免一次产出上百条。已实现：先按衔接时长从优排序，再取前 `supplement_max_flights_per_hub` 个。
 
-接驳缓冲（分钟，可分别用 `supplement_same_hub_buffer` / `supplement_pvg_buffer` / `supplement_cross_city_buffer` 覆盖默认值）：
+接驳缓冲（分钟，可用 `supplement_same_hub_buffer` / `supplement_cross_city_buffer` 覆盖默认值。**不做机场特例**：浦江同样走通用规则）：
 
 | 落地机场 → 车站 | 缓冲 | 依据 |
 |---|---|---|
 | 机场与车站同名（虹桥机场→上海虹桥站） | 45 | 步行/摆渡 + 安检 |
-| 浦东机场 → 上海站 / 上海南 / 上海虹桥站 | 120 | 机场联络线约 40 分钟、地铁约 80 分钟，另加取行李与安检余量 |
+| 机场与车站不同名（含浦东→上海各站） | 90 | 市内接驳 + 安检；浦东实际更远，赶时间时自己把控制台里的值调大 |
 | 其它同城跨点 | 90 | 市内接驳 + 安检 |
 
 ### 能力上限（必须让用户看到，附实测）
@@ -84,12 +84,13 @@ supplement_hubs: false                # 总开关，默认关（避免默认烧�
 supplement_flight_price: true         # 是否再查航班报价（每城 +25 积分）
 supplement_max_flights_per_hub: 10    # 每城最多几个航班参与配对
 supplement_same_hub_buffer: 45        # 机场与车站同名（如虹桥机场 → 上海虹桥站）
-supplement_pvg_buffer: 120            # 浦东机场 → 上海各站，控制台可改
-supplement_cross_city_buffer: 90      # 其它同城跨点
+supplement_cross_city_buffer: 90      # 机场与车站不同名（含浦东）—— 控制台“接驳缓冲”直接改这一项
 supplement_refresh_seconds: 900       # 补齐刷新间隔，等同航班结果缓存秒数
 ```
 
-三档接驳缓冲都是标量（分钟）：同名枢纽 45、浦东 120、其它同城跨点 90。控制台只暴露 `supplement_hubs` 与 `supplement_pvg_buffer`，其余项改配置文件。
+两档接驳缓冲都是标量（分钟）：同名枢纽 45、机场与车站不同名 90。控制台只暴露 `supplement_hubs` 与 `supplement_buffer`（对应 `supplement_cross_city_buffer`），其余项改配置文件。
+
+> 修订（用户口头反馈）：早先的“浦东专用 120 分钟”已去除。既然补齐是通用的（任何城市未被使用的机场都会补），就不该给某个机场开特例；浦东需要更宽松时，直接调控制台里的那个值。
 
 ## 7. 失败与降级
 
@@ -113,6 +114,6 @@ supplement_refresh_seconds: 900       # 补齐刷新间隔，等同航班结果�
 
 ## 10. 已确认口径（2026-12-05）
 
-1. 接驳缓冲表以 **浦东 → 上海各站 = 120 分钟** 为默认，并且**必须能在控制台调整**（写入 `supplement_pvg_buffer`）。
+1. 接驳缓冲只有两档标量：机场与车站同名 45 分钟，不同名（含浦东）90 分钟；后者**可在控制台调整**（写入 `supplement_cross_city_buffer`）。
 2. **要查航班报价**：`supplement_flight_price` 默认 `true`（每城 +25 积分）。
 3. 补齐**默认关闭**、独立 900 秒刷新（作为航班结果缓存 TTL），接受约 14 元/小时的成本上限（口径见第 4 节）。

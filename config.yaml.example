@@ -69,9 +69,8 @@ air_rail:
                                       # 每城再加 25 积分，置 false 则每城只花 50 积分，卡片显示「价格需下单前复核」
   supplement_max_flights_per_hub: 10  # 每城最多几个航班参与配对，默认 10；
                                       # 只影响产出条数，不影响积分（航班查询按次计费）
-  supplement_pvg_buffer: 120          # 浦东机场到上海各站的接驳缓冲（分钟），默认 120；
-                                      # 留少了容易赶不上车，控制台可直接调整并写回配置文件
-  supplement_cross_city_buffer: 90    # 其它同城跨点（机场与车站不同名）的接驳缓冲，默认 90 分钟
+  supplement_cross_city_buffer: 90    # 通用接驳缓冲（分钟，机场与车站不同名时生效），默认 90；
+                                      # 控制台“接驳缓冲”输入框直接改这一项，会写回配置文件
   supplement_same_hub_buffer: 45      # 机场与车站同名（如虹桥机场到上海虹桥站）的接驳缓冲，默认 45 分钟
   supplement_refresh_seconds: 900     # 补齐刷新间隔，等同航班结果缓存秒数，默认 900；
                                       # 缓存命中不重复计费，调小会按比例增加积分消耗

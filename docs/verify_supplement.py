@@ -35,7 +35,7 @@ from planner import Requirement  # noqa: E402
 DATE = "2026-12-15"
 cfg = yaml.safe_load(open(os.path.join(ROOT, "config.yaml"), encoding="utf-8"))
 cfg["air_rail"].update({"supplement_hubs": True, "supplement_flight_price": True,
-                        "supplement_pvg_buffer": 120})
+                        "supplement_cross_city_buffer": 90})
 req = Requirement(from_station="沈阳", to_station="台州")
 
 t0 = time.time()

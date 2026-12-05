@@ -384,20 +384,22 @@ def _config_names(items):
 
 
 def _air_status(cfg):
-    """控制台回填补齐开关与浦东接驳缓冲；字符串 "false"、"150" 都要能读。"""
+    """控制台回填补齐开关与通用接驳缓冲；字符串 "false"、"150" 都要能读。"""
     air = cfg.get("air_rail", {})
     return {"supplement_hubs": _flag(air.get("supplement_hubs"), False),
-            "supplement_pvg_buffer": _minutes(air.get("supplement_pvg_buffer"), 120)}
+            "supplement_buffer": _minutes(air.get("supplement_cross_city_buffer"), 90)}
 
 
 def _apply_supplement_settings(air, body):
-    """写入补齐开关与浦东接驳缓冲，把开关与分钟数统一成 bool/int 后回存。"""
+    """写入补齐开关与通用接驳缓冲，把开关与分钟数统一成 bool/int 后回存。"""
     if "supplement_hubs" in body:
         air["supplement_hubs"] = _flag(body.get("supplement_hubs"), False)
-    if str(body.get("supplement_pvg_buffer") or "").strip():
-        minutes = _minutes(body.get("supplement_pvg_buffer"), None)
-        if minutes is not None:
-            air["supplement_pvg_buffer"] = minutes
+    for key in ("supplement_buffer", "supplement_cross_city_buffer"):
+        if str(body.get(key) or "").strip():
+            minutes = _minutes(body.get(key), None)
+            if minutes is not None:
+                air["supplement_cross_city_buffer"] = minutes
+            break
     return air
 
 
@@ -559,6 +561,7 @@ def api_query():
     air["min_transfer"] = int(body.get("air_rail_min_transfer") or air.get("min_transfer") or 150)
     air["from_code"] = str(body.get("air_rail_from_code") or "").upper()
     air["to_code"] = str(body.get("air_rail_to_code") or "").upper()
+    _apply_supplement_settings(air, body)  # 控制台勾选是跟着查询提交的，不能丢
     if body.get("air_rail_key"):
         air["api_key"] = body["air_rail_key"].strip()
     cfg["trip"] = trip  # 查询任务必须读取本次表单，而不是保存前的旧中转阈值

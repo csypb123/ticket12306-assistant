@@ -84,39 +84,53 @@ class OptionApiTests(unittest.TestCase):
         self.assertEqual(response.get_json()["air_rail"]["api_key"], "")
 
     def test_air_status_exposes_supplement_settings(self):
-        cfg = {"air_rail": {"supplement_hubs": True, "supplement_pvg_buffer": 135}}
-        air = server._air_status(cfg)  # 见 Step 3 新增的纯函数
+        cfg = {"air_rail": {"supplement_hubs": True, "supplement_cross_city_buffer": 135}}
+        air = server._air_status(cfg)
         self.assertTrue(air["supplement_hubs"])
-        self.assertEqual(air["supplement_pvg_buffer"], 135)
+        self.assertEqual(air["supplement_buffer"], 135)
 
     def test_supplement_settings_saved_as_int(self):
         cfg = {"air_rail": {}}
         server._apply_supplement_settings(cfg["air_rail"], {"supplement_hubs": True,
-                                                           "supplement_pvg_buffer": "150"})
+                                                            "supplement_buffer": "150"})
         self.assertTrue(cfg["air_rail"]["supplement_hubs"])
-        self.assertEqual(cfg["air_rail"]["supplement_pvg_buffer"], 150)
+        self.assertEqual(cfg["air_rail"]["supplement_cross_city_buffer"], 150)
 
     def test_status_reads_supplement_settings_from_config(self):
-        # 控制台要能读到开关与浦东缓冲；字符串 "false" 不能被当成开。
-        self.cfg["air_rail"] = {"supplement_hubs": "false", "supplement_pvg_buffer": "135"}
+        # 控制台要能读到开关与通用接驳缓冲；字符串 "false" 不能被当成开。
+        self.cfg["air_rail"] = {"supplement_hubs": "false", "supplement_cross_city_buffer": "135"}
         with patch("server.load_config", side_effect=lambda: copy.deepcopy(self.cfg)), \
                 patch("server.check_login_cached", return_value=True):
             air = server.app.test_client().get("/api/status").get_json()["air_rail"]
         self.assertFalse(air["supplement_hubs"])
-        self.assertEqual(air["supplement_pvg_buffer"], 135)
+        self.assertEqual(air["supplement_buffer"], 135)
+
+    def test_query_endpoint_applies_supplement_settings(self):
+        # 控制台勾选是跟着 /api/query 提交的，不能因为没走 /api/config 就被丢掉。
+        self.cfg["air_rail"] = {"api_key": "test", "supplement_hubs": False}
+        body = {"from": "沈阳", "to": "台州", "date": "2026-12-15",
+                "supplement_hubs": True, "supplement_buffer": "95"}
+        with patch("server.load_config", side_effect=lambda: copy.deepcopy(self.cfg)), \
+                patch("server.save_config") as save, \
+                patch("server.threading.Thread") as thread:
+            response = server.app.test_client().post("/api/query", json=body)
+        self.assertEqual(response.status_code, 200)
+        saved = save.call_args.args[0]
+        self.assertIs(saved["air_rail"]["supplement_hubs"], True)
+        self.assertEqual(saved["air_rail"]["supplement_cross_city_buffer"], 95)
 
     def test_config_post_normalizes_supplement_settings(self):
-        self.cfg["air_rail"] = {"supplement_hubs": False, "supplement_pvg_buffer": 120}
+        self.cfg["air_rail"] = {"supplement_hubs": False, "supplement_cross_city_buffer": 90}
         submitted = copy.deepcopy(self.cfg)
         submitted["air_rail"]["supplement_hubs"] = "true"
-        submitted["air_rail"]["supplement_pvg_buffer"] = "150"
+        submitted["air_rail"]["supplement_buffer"] = "150"
         with patch("server.load_config", side_effect=lambda: copy.deepcopy(self.cfg)), \
                 patch("server.save_config") as save:
             response = server.app.test_client().post("/api/config", json=submitted)
         self.assertEqual(response.status_code, 200)
         saved = save.call_args.args[0]
         self.assertIs(saved["air_rail"]["supplement_hubs"], True)
-        self.assertEqual(saved["air_rail"]["supplement_pvg_buffer"], 150)
+        self.assertEqual(saved["air_rail"]["supplement_cross_city_buffer"], 150)
 
     def test_config_post_blank_secret_preserves_original(self):
         self.cfg["air_rail"] = {"api_key": "flight-secret"}

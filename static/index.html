@@ -229,10 +229,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
             </div>
           </div>
           <div class="field">
-            <label for="supplementPvgBuffer">浦东接驳缓冲（分钟，默认 120）</label>
-            <input type="number" id="supplementPvgBuffer" value="120" min="30" max="600">
+            <label for="supplementBuffer">接驳缓冲（分钟，默认 90）</label>
+            <input type="number" id="supplementBuffer" value="90" min="30" max="600">
           </div>
-          <p class="hint">补齐把上游没配的机场（如浦东）补进来，火车段沿用上游车次、不查 12306；不参与排名，也不会自动下单。默认关闭，开启后每个枢纽城市每轮约 50＋25 积分（缓存 900 秒）。</p>
+          <p class="hint">补齐把上游没配的机场（如浦东）补进来，火车段沿用上游车次、不查 12306；不参与排名，也不会自动下单。默认关闭，开启后每个枢纽城市每轮约 50＋25 积分（缓存 900 秒）。接驳缓冲对所有“机场与车站不同名”的换乘生效，机场与车站同名（如虹桥）固定 45 分钟。</p>
           <p class="hint">空铁未核验 12306 是否可售；只有 App 中存在完全相同的组合时才可继续人工核对，脚本不会购买任何一段。</p>
         </div>
         <p class="hint" id="flightQueryNotice" hidden>纯机票是第三方直飞航班与报价参考。票面价、机建和燃油分别展示；库存与最终费用须在航司或销售平台复核，脚本不会购买机票。</p>
@@ -399,8 +399,8 @@ async function refreshStatus() {
         $("airRailFromCode").value = s.air_rail.from_code;
         $("airRailToCode").value = s.air_rail.to_code;
         $("supplementHubs").checked = Boolean(s.air_rail.supplement_hubs);
-        $("supplementPvgBuffer").value =
-          s.air_rail.supplement_pvg_buffer != null ? s.air_rail.supplement_pvg_buffer : 120;
+        $("supplementBuffer").value =
+          s.air_rail.supplement_buffer != null ? s.air_rail.supplement_buffer : 90;
       }
       $("airRailKey").placeholder = hasAirRailKey ? "已保存，留空保持不变" : "注册后在 API Keys 页面创建";
     }
@@ -449,7 +449,7 @@ async function startQuery(withText) {
     air_rail_from_code: $("airRailFromCode").value.trim().toUpperCase(),
     air_rail_to_code: $("airRailToCode").value.trim().toUpperCase(),
     supplement_hubs: $("supplementHubs").checked,
-    supplement_pvg_buffer: Number($("supplementPvgBuffer").value) || 120,
+    supplement_buffer: Number($("supplementBuffer").value) || 90,
   };
   const key = $("airRailKey").value.trim();
   if (key) body.air_rail_key = key;
