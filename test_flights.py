@@ -4,7 +4,8 @@ import unittest
 from unittest.mock import patch
 
 from air_rail import _tool_payload
-from flights import _normalize_flight, find_flight_plans
+from flights import (_flight_cache_clear, _normalize_flight, fetch_city_flights,
+                     find_flight_plans)
 from planner import Requirement, flight_option, option_identity
 
 
@@ -90,6 +91,46 @@ class FlightTests(unittest.TestCase):
         self.assertNotEqual(identity, option_identity(flight_option(plan), "2026-12-16"))
         changed = dict(plan, flight_no="OTHER1")
         self.assertNotEqual(identity, option_identity(flight_option(changed), "2026-12-15"))
+
+    def test_fetch_city_flights_caches_and_skips_price_when_not_wanted(self):
+        payload = {"data": [{"FlightNo": "MU5682", "FlightCompany": "中国东方航空股份有限公司",
+                             "FlightDepcode": "SHE", "FlightArrcode": "SHA",
+                             "FlightDepAirport": "沈阳桃仙", "FlightArrAirport": "上海虹桥",
+                             "FlightDeptimePlanDate": "2026-12-15 13:00:00",
+                             "FlightArrtimePlanDate": "2026-12-15 15:45:00"}]}
+        cfg = {"air_rail": {"api_key": "test"}}
+        _flight_cache_clear()
+        with patch("flights.VariflightClient") as client_class:
+            call = client_class.return_value.call_tool
+            call.return_value = payload
+            first = fetch_city_flights(cfg, "2026-12-15", "沈阳", "上海", want_price=False)
+            second = fetch_city_flights(cfg, "2026-12-15", "沈阳", "上海", want_price=False)
+        self.assertEqual(call.call_count, 1)  # 第二次命中缓存，不再计费
+        self.assertEqual([f["flight_no"] for f in first], ["MU5682"])
+        self.assertEqual(first, second)
+
+    def test_flight_cache_key_separates_price_and_no_price_requests(self):
+        schedule = {"data": [{"FlightNo": "MU5682", "FlightDepcode": "SHE",
+                              "FlightArrcode": "SHA",
+                              "FlightDeptimePlanDate": "2026-12-15 13:00:00",
+                              "FlightArrtimePlanDate": "2026-12-15 15:45:00"}]}
+        prices = {"data": [{"flightno": "MU5682", "oilfee": "140", "tax": "50",
+                            "cabins": [{"classname": "经济舱", "cabincode": "B",
+                                        "seatnum": 5, "price": 600}]}]}
+        cfg = {"air_rail": {"api_key": "test"}}
+        _flight_cache_clear()
+        with patch("flights.VariflightClient") as client_class:
+            call = client_class.return_value.call_tool
+            call.side_effect = lambda name, arguments: (prices if name == "getFlightPriceByCities"
+                                                        else schedule)
+            without_price = fetch_city_flights(cfg, "2026-12-15", "沈阳", "上海", want_price=False)
+            with_price = fetch_city_flights(cfg, "2026-12-15", "沈阳", "上海", want_price=True)
+            again_without_price = fetch_city_flights(cfg, "2026-12-15", "沈阳", "上海",
+                                                     want_price=False)
+        self.assertEqual(call.call_count, 3)  # 两种键各自缓存，互不命中
+        self.assertIsNone(without_price[0]["total_price"])
+        self.assertEqual(with_price[0]["total_price"], 790)
+        self.assertIsNone(again_without_price[0]["total_price"])
 
 
 if __name__ == "__main__":
