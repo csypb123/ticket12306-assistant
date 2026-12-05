@@ -600,7 +600,7 @@ function renderSupplement(box, plans, error) {
       <div><div class="times"></div><div class="meta"></div></div>
       <div class="score">${priceText}<small>参考价</small></div>
       <div class="seat-chips"></div>
-      <div class="supplement-foot">车次沿用上游，未补全；请到 12306 App 核对是否为同一联程产品</div>`;
+      <div class="supplement-foot"></div>`;
     card.querySelector(".code").textContent = flight.code || "航班号待复核";
     card.querySelector(".route").textContent =
       `${flight.from || "出发机场"} → ${p.hub_airport || flight.to || "到达机场"}`;
@@ -617,6 +617,9 @@ function renderSupplement(box, plans, error) {
       chip.textContent = text;
       chipBox.appendChild(chip);
     });
+    card.querySelector(".supplement-foot").textContent = p.train_source === "12306"
+      ? "车次来自 12306 实时查询（非联程产品），火车票价格与余票请到 12306 核对"
+      : "车次沿用上游，未补全；请到 12306 App 核对是否为同一联程产品";
     box.appendChild(card);
   });
 }

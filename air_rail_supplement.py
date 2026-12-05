@@ -5,16 +5,62 @@
 """
 import datetime
 import logging
+import time
 
-from air_rail import _carrier_whitelist, _parse_dt
+from air_rail import CITY_CODES, _carrier_whitelist, _parse_dt
 from carriers import carrier_label, is_official_carrier
 from flights import fetch_city_flights
+from query import QueryClient
 
 log = logging.getLogger("ticket12306.air_rail_supplement")
 
 DEFAULT_SAME_HUB_BUFFER = 45
 DEFAULT_CROSS_CITY_BUFFER = 90
 DEFAULT_MAX_FLIGHTS = 10
+DEFAULT_TRAIN_CACHE_SECONDS = 600
+
+_TRAIN_CACHE = {}
+
+
+def _train_cache_clear():
+    _TRAIN_CACHE.clear()
+
+
+def _city_name(code):
+    """把 IATA 城市码换回中文城市名（12306 直达查询要中文）。"""
+    for name, value in CITY_CODES.items():
+        if value == str(code).upper():
+            return name
+    return str(code)
+
+
+def _train_leg(train, date):
+    """把 12306 的 Train 转成与上游一致的车次段结构。"""
+    start = f"{date} {train.start_time}"
+    day = datetime.date.fromisoformat(date)
+    if train.arrive_time < train.start_time:
+        day += datetime.timedelta(days=1)
+    return {"kind": "train", "code": train.code,
+            "from": train.from_station, "to": train.to_station,
+            "start_text": start, "arrive_text": f"{day.isoformat()} {train.arrive_time}",
+            "price": None, "seat": "", "from_city": "", "to_city": "", "airline": ""}
+
+
+def fetch_city_trains(cfg, date, city_code, to_city):
+    """用 12306 直达余票接口取该枢纽城去目的城的全部车次（带缓存，不查空铁接口）。"""
+    air_cfg = cfg.get("air_rail", {})
+    ttl = _minutes(air_cfg.get("supplement_train_cache_seconds"), DEFAULT_TRAIN_CACHE_SECONDS)
+    key = (str(city_code).upper(), str(to_city), str(date))
+    cached = _TRAIN_CACHE.get(key)
+    if cached and time.time() - cached[0] < ttl:
+        return cached[1]
+    client = QueryClient(min_interval=_minutes(air_cfg.get("train_min_interval"), 3),
+                         max_interval=_minutes(air_cfg.get("train_max_interval"), 6))
+    trains = client.query(date, _city_name(city_code), to_city)
+    legs = [_train_leg(train, date) for train in trains]
+    legs.sort(key=lambda leg: leg["start_text"])
+    _TRAIN_CACHE[key] = (time.time(), legs)
+    return legs
 
 
 def _minutes(value, default):
@@ -90,13 +136,24 @@ def find_supplement_plans(cfg, req, date, bundle):
     whitelist = _carrier_whitelist(air_cfg)
     hide_non_official = air_cfg.get("hide_non_official_carrier", True)
     want_price = _flag(air_cfg.get("supplement_flight_price"), True)
+    query_trains = _flag(air_cfg.get("supplement_query_trains"), True)
     train_pool = bundle.get("train_pool") or {}
     used_airports = {city: {str(code).upper() for code in codes}
                      for city, codes in (bundle.get("hub_airports") or {}).items()}
     plans = []
-    for city, train_legs in train_pool.items():
+    for city in sorted(set(train_pool) | set(used_airports)):
+        train_source = "upstream"
+        train_legs = train_pool.get(city) or []
+        if query_trains:
+            try:
+                live = fetch_city_trains(cfg, date, city, req.to_station)
+            except Exception as exc:
+                log.warning("枢纽 %s 12306 车次查询失败，回退上游车次: %s", city, exc)
+                live = []
+            if live:
+                train_legs, train_source = live, "12306"
         if not train_legs:
-            log.info("枢纽 %s 上游没有车次段，跳过补齐", city)
+            log.info("枢纽 %s 没有可用车次段，跳过补齐", city)
             continue
         try:
             flights = fetch_city_flights(cfg, date, req.from_station, city, want_price=want_price)
@@ -116,12 +173,13 @@ def find_supplement_plans(cfg, req, date, bundle):
                 pairs.append((best[0], flight, best, official))
         pairs.sort(key=lambda item: item[0])
         for wait, flight, (_, buffer, train_leg), official in pairs[:limit]:
-            plans.append(_build_plan(flight, train_leg, wait, buffer, city, official, date))
+            plans.append(_build_plan(flight, train_leg, wait, buffer, city, official, date,
+                                     train_source))
     log.info("枢纽补齐：城市 %d 个，产出 %d 个自建组合", len(train_pool), len(plans))
     return plans
 
 
-def _build_plan(flight, train_leg, wait, buffer, city, official, date):
+def _build_plan(flight, train_leg, wait, buffer, city, official, date, train_source="upstream"):
     start = flight["start"]
     arrive = train_leg["arrive_text"]
     flight_leg = {
@@ -134,7 +192,8 @@ def _build_plan(flight, train_leg, wait, buffer, city, official, date):
     train_out = dict(train_leg)
     plan = {
         "kind": "air_rail_supplement", "id": f"supp-{flight['flight_no']}-{train_leg['code']}-{date}",
-        "synthetic": True, "reused_train_leg": True,
+        "synthetic": True, "reused_train_leg": train_source == "upstream",
+        "train_source": train_source,
         "from": flight_leg["from"], "to": train_out["to"],
         "start": start, "arrive": arrive,
         "total": int((_parse_dt(arrive, date) - _parse_dt(start, date)).total_seconds() // 60),

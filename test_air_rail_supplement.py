@@ -3,7 +3,8 @@
 import unittest
 from unittest.mock import patch
 
-from air_rail_supplement import buffer_minutes_for, find_supplement_plans
+from air_rail_supplement import (buffer_minutes_for, fetch_city_trains, find_supplement_plans,
+                                 _train_cache_clear)
 from planner import Requirement
 
 
@@ -28,6 +29,7 @@ def _bundle(train_legs=(), airports=("SHA",)):
 def _cfg(**over):
     cfg = {"air_rail": {"api_key": "test", "hide_non_official_carrier": True,
                         "max_wait": 720, "supplement_cross_city_buffer": 90,
+                        "supplement_query_trains": False,
                         "supplement_same_hub_buffer": 45,
                         "supplement_max_flights_per_hub": 10}}
     cfg["air_rail"].update(over)
@@ -99,11 +101,60 @@ class SupplementTests(unittest.TestCase):
         same_hub = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10", from_station="上海浦东")
         self.assertEqual(buffer_minutes_for(exact[0], same_hub, _cfg()["air_rail"]), 45)
 
-    def test_never_queries_12306(self):
+    def test_upstream_mode_does_not_touch_12306(self):
         leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
         with patch("air_rail_supplement.fetch_city_flights", return_value=[]), \
-                patch("query.QueryClient", side_effect=AssertionError("不应查询 12306")):
+                patch("air_rail_supplement.fetch_city_trains",
+                      side_effect=AssertionError("上游模式不应查 12306")):
             find_supplement_plans(_cfg(), Requirement(), "2026-12-15", _bundle([leg]))
+
+    def test_uses_12306_trains_and_marks_source(self):
+        repo_leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
+        live = [_train("G7575", "2026-12-15 14:18", "2026-12-15 16:53"),
+                _train("G7571", "2026-12-15 16:11", "2026-12-15 19:19")]
+        flights = [_flight("MU5602", "2026-12-15 09:15", "2026-12-15 11:40")]
+        with patch("air_rail_supplement.fetch_city_flights", return_value=flights), \
+                patch("air_rail_supplement.fetch_city_trains", return_value=live):
+            plans = find_supplement_plans(_cfg(supplement_query_trains=True), Requirement(),
+                                          "2026-12-15", _bundle([repo_leg]))
+        self.assertEqual([p["legs"][1]["code"] for p in plans], ["G7575"])
+        self.assertTrue(all(p["train_source"] == "12306" for p in plans))
+
+    def test_falls_back_to_upstream_trains_when_12306_fails(self):
+        leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
+        flights = [_flight("MU5602", "2026-12-15 09:15", "2026-12-15 11:40")]
+        with patch("air_rail_supplement.fetch_city_flights", return_value=flights), \
+                patch("air_rail_supplement.fetch_city_trains", side_effect=RuntimeError("12306 风控")):
+            plans = find_supplement_plans(_cfg(supplement_query_trains=True), Requirement(),
+                                          "2026-12-15", _bundle([leg]))
+        self.assertEqual(len(plans), 1)
+        self.assertEqual(plans[0]["legs"][1]["code"], "G7585")
+        self.assertEqual(plans[0]["train_source"], "upstream")
+
+    def test_live_train_cache_avoids_repeat_12306_queries(self):
+        class _FakeTrain:
+            def __init__(self, code, start, arrive):
+                self.code, self.start_time, self.arrive_time = code, start, arrive
+                self.from_station, self.to_station = "上海虹桥", "台州"
+
+        class _FakeClient:
+            calls = 0
+
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def query(self, date, from_station, to_station):
+                _FakeClient.calls += 1
+                return [_FakeTrain("G7575", "14:18", "16:53")]
+
+        _train_cache_clear()
+        with patch("air_rail_supplement.QueryClient", _FakeClient):
+            first = fetch_city_trains(_cfg(), "2026-12-15", "SHA", "台州")
+            second = fetch_city_trains(_cfg(), "2026-12-15", "SHA", "台州")
+        self.assertEqual(_FakeClient.calls, 1)
+        self.assertEqual(first, second)
+        self.assertEqual(first[0]["start_text"], "2026-12-15 14:18")
+        self.assertEqual(first[0]["arrive_text"], "2026-12-15 16:53")
 
     def test_city_without_train_legs_is_skipped(self):
         with patch("air_rail_supplement.fetch_city_flights") as fetch:
