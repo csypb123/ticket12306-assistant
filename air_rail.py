@@ -18,6 +18,9 @@ log = logging.getLogger("ticket12306.air_rail")
 
 DEFAULT_ENDPOINT = "https://ai.variflight.com/servers/tripmatch/mcp"
 DEFAULT_MIN_TRANSFER = 150  # 默认 2.5 小时；过短衔接仍过滤，风险需下单前复核
+# 接口一次只返回 100 条，且覆盖 出发日~出发日+2 三天，目标日期常被截断。
+# 用更早的 depdate 再查一次，能绕开截断多拿回一些目标日方案；每多查一次计费一次。
+DEFAULT_LOOKBACK_DAYS = 1
 
 # 常用城市的 IATA 城市码。未覆盖的城市可在界面手动填写三字码。
 CITY_CODES = {
@@ -401,6 +404,26 @@ def _normalize_plan(raw, date, index=0):
     }
 
 
+def _query_dates(date, lookback_days):
+    """目标日在前，向前回看的天数在后；回看窗口覆盖更早的 depdate。"""
+    dates = [date]
+    if lookback_days <= 0:
+        return dates
+    try:
+        target = datetime.date.fromisoformat(str(date)[:10])
+    except ValueError:
+        log.warning("空铁查询日期格式异常，跳过回看窗口: %s", date)
+        return dates
+    for offset in range(1, lookback_days + 1):
+        dates.append((target - datetime.timedelta(days=offset)).isoformat())
+    return dates
+
+
+def _plan_signature(plan):
+    """同一个组合会出现在多个回看窗口里，按航段/车次与出发时刻去重。"""
+    return tuple((leg["kind"], leg["code"], leg["start_text"]) for leg in plan["legs"])
+
+
 def _start_minutes(plan):
     return int(plan["start"][11:13]) * 60 + int(plan["start"][14:16])
 
@@ -442,27 +465,46 @@ def find_air_rail_plans(cfg, req, date):
     from_code = resolve_city_code(req.from_station, air_cfg.get("from_code", ""))
     to_code = resolve_city_code(req.to_station, air_cfg.get("to_code", ""))
     client = VariflightClient(air_cfg.get("api_key", ""), air_cfg.get("endpoint") or DEFAULT_ENDPOINT)
-    payload = client.query(from_code, to_code, date, limit=air_cfg.get("limit") or 100)
-    raw_plans = _extract_plan_list(payload)
+    lookback_days = int(air_cfg.get("lookback_days", DEFAULT_LOOKBACK_DAYS) or 0)
+    queries = _query_dates(date, lookback_days)
+    raw_plans, payload = [], None
+    for dep_date in queries:
+        payload = client.query(from_code, to_code, dep_date, limit=air_cfg.get("limit") or 100)
+        raw_plans.extend(_extract_plan_list(payload))
     if not raw_plans:
         if isinstance(payload, dict) and payload.get("text"):
             raise RuntimeError("空铁接口未返回方案: " + str(payload["text"])[:200])
-        log.info("空铁接口无可用组合（%s -> %s %s）", from_code, to_code, date)
+        log.info("空铁接口无可用组合（%s -> %s %s，查询 %d 次）",
+                 from_code, to_code, date, len(queries))
         return []
     min_transfer = int(air_cfg.get("min_transfer") or DEFAULT_MIN_TRANSFER)
     max_wait = int(air_cfg.get("max_wait") or 720)
     whitelist = _carrier_whitelist(air_cfg)
     hide_non_official = air_cfg.get("hide_non_official_carrier", True)
     carrier_filtered = 0
+    duplicate_filtered = 0
+    date_filtered = 0
+    unparsed = 0
+    seen = set()
     plans = []
     for index, raw in enumerate(raw_plans):
         try:
             plan = _normalize_plan(raw, date, index)
         except Exception as exc:
             log.warning("忽略无法解析的空铁方案: %s", exc)
+            unparsed += 1
             continue
-        if not plan or plan["start"][:10] != date:
-            continue  # 接口可能附带相邻日期班次，只保留用户指定出发日
+        if not plan:
+            unparsed += 1
+            continue
+        if plan["start"][:10] != date:
+            date_filtered += 1
+            continue  # 接口会附带相邻日期班次，只保留用户指定出发日
+        signature = _plan_signature(plan)
+        if signature in seen:
+            duplicate_filtered += 1
+            continue
+        seen.add(signature)
         if any(not _connection_city_matches(plan["legs"][i - 1], plan["legs"][i])
                for i in range(1, len(plan["legs"]))):
             continue
@@ -488,6 +530,8 @@ def find_air_rail_plans(cfg, req, date):
                 continue
             plan["hidden_by_carrier"] = True
         plans.append(plan)
-    log.info("空铁方案：接口返回 %d 个，符合时间与预算 %d 个，承运人过滤丢弃 %d 个，最终 %d 个",
-             len(raw_plans), len(plans) + carrier_filtered, carrier_filtered, len(plans))
+    log.info("空铁方案：查询 %d 次共 %d 条，非目标日 %d 条，重复 %d 条，无法解析 %d 条，"
+             "符合时间与预算 %d 个，承运人过滤丢弃 %d 个，最终 %d 个",
+             len(queries), len(raw_plans), date_filtered, duplicate_filtered, unparsed,
+             len(plans) + carrier_filtered, carrier_filtered, len(plans))
     return _score_plans(plans, req)

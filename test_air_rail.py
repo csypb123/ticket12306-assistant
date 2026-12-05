@@ -26,6 +26,19 @@ class FakeTrain:
         return seat == "二等座"
 
 
+def _transfer_payload(fnum, train_no, dep, arr, train_start, train_arrive, date=None):
+    """一个“航班 + 火车”方案；date 为空时只给 HH:MM，日期由调用方传入。"""
+    stamp = (lambda value: value) if not date else (lambda value: f"{date} {value}")
+    return {"data": {"plans": [{
+        "flightInfo": {"fnum": fnum, "depCityName": "沈阳", "arrCityName": "上海",
+                       "depTime": stamp(dep), "arrTime": stamp(arr),
+                       "price": "¥500", "cabinName": "经济舱"},
+        "trainInfo": {"trainNo": train_no, "fromStation": "上海虹桥", "toStation": "台州",
+                      "startTime": stamp(train_start), "arriveTime": stamp(train_arrive),
+                      "price": "200", "seatName": "二等座"},
+    }]}}
+
+
 def sample_payload():
     return {"data": {"plans": [{
         "id": "demo-1",
@@ -112,6 +125,46 @@ class AirRailTests(unittest.TestCase):
             self.assertEqual(len(find_air_rail_plans(cfg, req, "2026-12-20")), 1)
             cfg["air_rail"]["min_transfer"] = 300
             self.assertEqual(find_air_rail_plans(cfg, req, "2026-12-20"), [])
+
+    def test_lookback_days_merge_windows_and_dedupe(self):
+        req = Requirement(from_station="沈阳", to_station="台州")
+        cfg = {"air_rail": {"api_key": "test", "min_transfer": 60,
+                          "hide_non_official_carrier": False, "lookback_days": 1}}
+        target = _transfer_payload("MU5682", "G7585", "13:00", "15:45", "17:20", "20:10")
+        earlier = _transfer_payload("MF8050", "G7485", "11:55", "14:20", "16:45", "20:00")
+        earlier["data"]["plans"].append(_transfer_payload(
+            "CZ6501", "G7555", "15:00", "17:45", "19:10", "22:13",
+            date="2026-12-14")["data"]["plans"][0])
+        with patch("air_rail.VariflightClient") as client_class:
+            query = client_class.return_value.query
+            query.side_effect = [target, earlier]
+            plans = find_air_rail_plans(cfg, req, "2026-12-15")
+        self.assertEqual([c.args[2] for c in query.call_args_list], ["2026-12-15", "2026-12-14"])
+        self.assertEqual(sorted(p["legs"][0]["code"] for p in plans), ["MF8050", "MU5682"])
+
+    def test_lookback_days_dedupes_same_plan_from_two_windows(self):
+        req = Requirement(from_station="沈阳", to_station="台州")
+        cfg = {"air_rail": {"api_key": "test", "min_transfer": 60,
+                          "hide_non_official_carrier": False, "lookback_days": 2}}
+        same = _transfer_payload("MU5682", "G7585", "13:00", "15:45", "17:20", "20:10")
+        with patch("air_rail.VariflightClient") as client_class:
+            query = client_class.return_value.query
+            query.side_effect = [same, same, same]
+            plans = find_air_rail_plans(cfg, req, "2026-12-15")
+        self.assertEqual(query.call_count, 3)
+        self.assertEqual(len(plans), 1)
+
+    def test_lookback_days_zero_keeps_single_paid_call(self):
+        req = Requirement(from_station="沈阳", to_station="台州")
+        cfg = {"air_rail": {"api_key": "test", "min_transfer": 60,
+                          "hide_non_official_carrier": False, "lookback_days": 0}}
+        with patch("air_rail.VariflightClient") as client_class:
+            query = client_class.return_value.query
+            query.return_value = _transfer_payload("MU5682", "G7585", "13:00", "15:45",
+                                                   "17:20", "20:10")
+            plans = find_air_rail_plans(cfg, req, "2026-12-15")
+        self.assertEqual(query.call_count, 1)
+        self.assertEqual(len(plans), 1)
 
     def test_reference_options_can_be_ranked_only_within_their_own_collection(self):
         req = Requirement(seat_prefs=["二等座"])

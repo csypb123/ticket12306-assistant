@@ -55,6 +55,8 @@ air_rail:
   to_code: ""
   min_transfer: 150
   max_wait: 720
+  lookback_days: 1            # 额外回看的 depdate 天数；接口一次只回 100 条且覆盖 3 天，
+                              # 1 = 目标日再查前一天（共 2 次计费），0 = 只查 1 次
   refresh_seconds: 300
   flight_refresh_seconds: 300 # 每次刷新调用航班和报价两个计费工具
   flight_limit: 100
