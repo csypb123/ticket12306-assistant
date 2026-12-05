@@ -4,6 +4,7 @@
 不提交机票订单；票面价、机建和燃油分开保留，未知价格不当成免费。
 """
 import logging
+import time
 
 from air_rail import (DEFAULT_ENDPOINT, VariflightClient, _carrier_whitelist, _dt_text,
                       _extract_plan_list, _number, _parse_dt, _value, resolve_city_code)
@@ -118,11 +119,20 @@ def _start_minutes(plan):
     return int(plan["start"][11:13]) * 60 + int(plan["start"][14:16])
 
 
-def find_flight_plans(cfg, req, date):
-    """查询指定城市对的直飞航班及舱位报价；每次共调用两个计费工具。"""
+_FLIGHT_CACHE = {}
+_FLIGHT_CACHE_TTL = 900
+
+
+def _flight_cache_clear():
+    _FLIGHT_CACHE.clear()
+
+
+def _query_city_flights(cfg, date, from_code, to_code, want_price=True):
+    """用城市码对实际查询航班与报价，返回归一化航班与报价条数。
+
+    不缓存，不做时间窗/预算/承运人过滤，只丢弃非目标日期的航班。
+    """
     air_cfg = cfg.get("air_rail", {})
-    from_code = resolve_city_code(req.from_station, air_cfg.get("from_code", ""))
-    to_code = resolve_city_code(req.to_station, air_cfg.get("to_code", ""))
     client = VariflightClient(air_cfg.get("api_key", ""), air_cfg.get("endpoint") or DEFAULT_ENDPOINT)
     limit = int(air_cfg.get("flight_limit") or 100)
     schedule_payload = client.call_tool("searchFlightsByDepArr", {
@@ -133,20 +143,15 @@ def find_flight_plans(cfg, req, date):
     if not raw_flights:
         if isinstance(schedule_payload, dict) and schedule_payload.get("text"):
             raise RuntimeError("机票接口未返回航班: " + str(schedule_payload["text"])[:200])
-        return []
-    price_payload = client.call_tool("getFlightPriceByCities", {
-        "dep_city": from_code, "arr_city": to_code, "dep_date": date,
-    })
+        return [], 0
     prices = {}
-    for row in _flight_rows(price_payload):
-        code = _value(row, "flightno", "flightNo", "fnum")
-        if code:
-            prices[str(code).upper()] = row
-
-    plans = []
-    whitelist = _carrier_whitelist(air_cfg)
-    hide_non_official = air_cfg.get("hide_non_official_carrier", True)
-    carrier_filtered = 0
+    if want_price:
+        for row in _flight_rows(client.call_tool("getFlightPriceByCities", {
+                "dep_city": from_code, "arr_city": to_code, "dep_date": date})):
+            price_code = _value(row, "flightno", "flightNo", "fnum")
+            if price_code:
+                prices[str(price_code).upper()] = row
+    flights = []
     for index, raw in enumerate(raw_flights):
         try:
             plan = _normalize_flight(raw, date, index)
@@ -155,11 +160,42 @@ def find_flight_plans(cfg, req, date):
             continue
         if not plan or plan["start"][:10] != date:
             continue
+        _merge_lowest_cabin(plan, prices.get(plan["flight_no"], {}))
+        flights.append(plan)
+    return flights, len(prices)
+
+
+def fetch_city_flights(cfg, date, from_city, to_city, want_price=True):
+    """按城市对取航班（可选报价）。命中 900 秒缓存，避免同轮重复计费。"""
+    air_cfg = cfg.get("air_rail", {})
+    from_code = resolve_city_code(from_city, air_cfg.get("from_code", ""))
+    to_code = resolve_city_code(to_city, air_cfg.get("to_code", ""))
+    key = (from_code, to_code, date, bool(want_price))
+    cached = _FLIGHT_CACHE.get(key)
+    if cached and time.time() - cached[0] < _FLIGHT_CACHE_TTL:
+        return cached[1]
+    flights = _query_city_flights(cfg, date, from_code, to_code, want_price)[0]
+    _FLIGHT_CACHE[key] = (time.time(), flights)
+    return flights
+
+
+def find_flight_plans(cfg, req, date):
+    """查询指定城市对的直飞航班及舱位报价；每次共调用两个计费工具。"""
+    air_cfg = cfg.get("air_rail", {})
+    from_code = resolve_city_code(req.from_station, air_cfg.get("from_code", ""))
+    to_code = resolve_city_code(req.to_station, air_cfg.get("to_code", ""))
+    # 走不带缓存的取数：本函数口径（含机场代码校验与日志条数）保持不变。
+    flights, price_count = _query_city_flights(cfg, date, from_code, to_code)
+
+    plans = []
+    whitelist = _carrier_whitelist(air_cfg)
+    hide_non_official = air_cfg.get("hide_non_official_carrier", True)
+    carrier_filtered = 0
+    for plan in flights:
         if plan["from_code"] and plan["from_code"] != from_code:
             continue
         if plan["to_code"] and plan["to_code"] != to_code:
             continue
-        _merge_lowest_cabin(plan, prices.get(plan["flight_no"], {}))
         start = _start_minutes(plan)
         if req.depart_after and start < int(req.depart_after[:2]) * 60 + int(req.depart_after[3:5]):
             continue
@@ -202,5 +238,5 @@ def find_flight_plans(cfg, req, date):
         plan["reasons"] = reasons
         ranked_plans.append(plan)
     log.info("机票方案：航班 %d 个，报价 %d 个，承运人过滤丢弃 %d 个，符合当前条件 %d 个",
-             len(raw_flights), len(prices), carrier_filtered, len(ranked_plans))
+             len(flights), price_count, carrier_filtered, len(ranked_plans))
     return ranked_plans
