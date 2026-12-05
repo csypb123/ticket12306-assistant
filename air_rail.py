@@ -215,6 +215,14 @@ def resolve_city_code(name, explicit=""):
     raise ValueError(f"无法识别“{name}”的 IATA 城市码，请在空铁设置中手动填写三字码")
 
 
+def _city_code_of(text):
+    """识别城市码，识别失败返回空串（补齐时静默跳过，不抛异常）。"""
+    try:
+        return resolve_city_code(text)
+    except ValueError:
+        return ""
+
+
 def _extract_plan_list(payload):
     if isinstance(payload, list):
         plans = []
@@ -328,6 +336,7 @@ def _normalize_leg(segment, kind, date):
         "seat": str(_value(segment, "seat", "seatName", "seatType", "cabin", "cabinName") or ""),
         "from_city": str(_value(segment, "fromNameCh", "fromCityName") or ""),
         "to_city": str(_value(segment, "toNameCh", "toCityName") or ""),
+        "to_code": str(_value(segment, "dstCode", "arrCode", "toCode") or "").upper(),
         "airline": str(_value(segment, "FlightCompany", "airline", "airlineName") or ""),
     }
 
@@ -459,8 +468,13 @@ def _score_plans(plans, req):
     return scored
 
 
-def find_air_rail_plans(cfg, req, date):
-    """查询、硬过滤并排序。接口异常向上抛出，不影响火车直达结果。"""
+def find_air_rail_bundle(cfg, req, date):
+    """查询、硬过滤并排序，并交出上游车次段与已用落地机场供枢纽补齐复用。
+
+    `plans` 与 `find_air_rail_plans` 返回值一致；`train_pool` 按城市码收集上游
+    返回的全部车次段（不受时间窗、承运人、预算过滤影响），`hub_airports` 记录
+    上游用过的落地机场代码，供补齐避开重复组合。接口异常向上抛出，不影响火车直达结果。
+    """
     air_cfg = cfg.get("air_rail", {})
     from_code = resolve_city_code(req.from_station, air_cfg.get("from_code", ""))
     to_code = resolve_city_code(req.to_station, air_cfg.get("to_code", ""))
@@ -468,6 +482,7 @@ def find_air_rail_plans(cfg, req, date):
     lookback_days = int(air_cfg.get("lookback_days", DEFAULT_LOOKBACK_DAYS) or 0)
     queries = _query_dates(date, lookback_days)
     raw_plans, payload = [], None
+    train_pool, hub_airports = {}, {}
     for dep_date in queries:
         payload = client.query(from_code, to_code, dep_date, limit=air_cfg.get("limit") or 100)
         raw_plans.extend(_extract_plan_list(payload))
@@ -476,7 +491,7 @@ def find_air_rail_plans(cfg, req, date):
             raise RuntimeError("空铁接口未返回方案: " + str(payload["text"])[:200])
         log.info("空铁接口无可用组合（%s -> %s %s，查询 %d 次）",
                  from_code, to_code, date, len(queries))
-        return []
+        return {"plans": [], "train_pool": train_pool, "hub_airports": hub_airports}
     min_transfer = int(air_cfg.get("min_transfer") or DEFAULT_MIN_TRANSFER)
     max_wait = int(air_cfg.get("max_wait") or 720)
     whitelist = _carrier_whitelist(air_cfg)
@@ -500,6 +515,19 @@ def find_air_rail_plans(cfg, req, date):
         if plan["start"][:10] != date:
             date_filtered += 1
             continue  # 接口会附带相邻日期班次，只保留用户指定出发日
+        # 在任何过滤之前收集，保证枢纽补齐拿到的是上游原始车次池。
+        flight_leg = next((leg for leg in plan["legs"] if leg["kind"] == "flight"), None)
+        train_legs = [leg for leg in plan["legs"] if leg["kind"] == "train"]
+        city = _city_code_of(flight_leg["to"]) if flight_leg else ""
+        if city and train_legs:
+            airports = hub_airports.setdefault(city, set())
+            # 上游没给机场代码时记城市码：宁可少补，也不重复输出同航班同车次。
+            airports.add(str(flight_leg.get("to_code") or city).upper())
+            pool = train_pool.setdefault(city, [])
+            for leg in train_legs:
+                if not any((leg["code"], leg["start_text"]) == (seen_leg["code"], seen_leg["start_text"])
+                           for seen_leg in pool):
+                    pool.append(leg)
         signature = _plan_signature(plan)
         if signature in seen:
             duplicate_filtered += 1
@@ -534,4 +562,9 @@ def find_air_rail_plans(cfg, req, date):
              "符合时间与预算 %d 个，承运人过滤丢弃 %d 个，最终 %d 个",
              len(queries), len(raw_plans), date_filtered, duplicate_filtered, unparsed,
              len(plans) + carrier_filtered, carrier_filtered, len(plans))
-    return _score_plans(plans, req)
+    return {"plans": _score_plans(plans, req), "train_pool": train_pool, "hub_airports": hub_airports}
+
+
+def find_air_rail_plans(cfg, req, date):
+    """兼容旧调用：只返回方案列表。"""
+    return find_air_rail_bundle(cfg, req, date)["plans"]

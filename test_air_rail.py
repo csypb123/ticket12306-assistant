@@ -4,7 +4,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from air_rail import (VariflightClient, _connection_city_matches, _decode_http_json,
-                      _normalize_plan, _tool_payload, find_air_rail_plans, resolve_city_code)
+                      _normalize_plan, _tool_payload, find_air_rail_bundle,
+                      find_air_rail_plans, resolve_city_code)
 from planner import Requirement, air_rail_option, direct_option, rank_mixed_options, transfer_option
 
 
@@ -125,6 +126,19 @@ class AirRailTests(unittest.TestCase):
             self.assertEqual(len(find_air_rail_plans(cfg, req, "2026-12-20")), 1)
             cfg["air_rail"]["min_transfer"] = 300
             self.assertEqual(find_air_rail_plans(cfg, req, "2026-12-20"), [])
+
+    def test_bundle_collects_train_pool_even_when_plan_is_filtered(self):
+        req = Requirement(from_station="沈阳", to_station="台州")
+        cfg = {"air_rail": {"api_key": "test", "min_transfer": 120,
+                            "hide_non_official_carrier": False, "lookback_days": 0}}
+        payload = _transfer_payload("MU5682", "G7585", "13:00", "15:45", "17:20", "20:10")
+        with patch("air_rail.VariflightClient") as client_class:
+            client_class.return_value.query.return_value = payload
+            bundle = find_air_rail_bundle(cfg, req, "2026-12-15")
+        self.assertEqual(bundle["plans"], [])  # 95 分钟 < 120，被现有过滤丢弃
+        self.assertEqual(bundle["hub_airports"]["SHA"], {"SHA"})
+        self.assertEqual([leg["code"] for leg in bundle["train_pool"]["SHA"]], ["G7585"])
+        self.assertEqual(bundle["train_pool"]["SHA"][0]["start_text"], "2026-12-15 17:20")
 
     def test_lookback_days_merge_windows_and_dedupe(self):
         req = Requirement(from_station="沈阳", to_station="台州")
