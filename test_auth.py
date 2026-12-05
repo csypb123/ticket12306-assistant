@@ -303,6 +303,61 @@ class LoginApiTests(unittest.TestCase):
         self.assertEqual(server.STATE["login_last_reason"], "当前登录态有效")
         self.assertGreater(server.STATE["login_ok_ts"], 0)
 
+    def test_logout_clears_state_and_reports(self):
+        server.STATE.update(grabbing=False, login_state=True, login_ok_ts=123.0)
+        with patch("server.logout", return_value=True) as cleared, \
+                patch("server.last_result", return_value={"reason": "已退出登录，需要重新扫码"}):
+            response = self.client.post("/api/logout")
+        cleared.assert_called_once()
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["ok"])
+        self.assertFalse(server.STATE["login_state"])
+        self.assertEqual(server.STATE["login_last_reason"], "已退出登录，需要重新扫码")
+        self.assertEqual(server.STATE["login_ok_ts"], 0.0)
+
+    def test_logout_rejected_while_grabbing(self):
+        server.STATE.update(grabbing=True)
+        with patch("server.logout") as cleared:
+            response = self.client.post("/api/logout")
+        cleared.assert_not_called()
+        self.assertEqual(response.status_code, 409)
+
+
+class LogoutTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.state_file = os.path.join(self.temporary.name, "storage_state.json")
+        self.patches = [
+            patch("auth.BASE_DIR", self.temporary.name),
+            patch("auth.STATE_FILE", self.state_file),
+            patch("auth._SESSION_CACHE", None),
+        ]
+        for item in self.patches:
+            item.start()
+
+    def tearDown(self):
+        for item in reversed(self.patches):
+            item.stop()
+        self.temporary.cleanup()
+
+    def test_logout_removes_file_and_records_reason(self):
+        with open(self.state_file, "w", encoding="utf-8") as file:
+            json.dump({"cookies": [{"name": "tk", "value": "x", "domain": "kyfw.12306.cn",
+                                    "path": "/", "expires": -1}], "origins": []}, file)
+        session = Mock()
+        with patch("auth.cookies_to_session", return_value=session):
+            auth.logout()
+        self.assertFalse(os.path.exists(self.state_file))
+        self.assertEqual(auth.last_result()["status"], False)
+        self.assertIn("退出登录", auth.last_result()["reason"])
+        session.get.assert_called_once()
+
+    def test_logout_without_state_file_still_records_reason(self):
+        auth.logout()
+        self.assertEqual(auth.last_result()["status"], False)
+        self.assertIn("重新扫码", auth.last_result()["reason"])
+
+
 
 class KeepaliveLoopTests(unittest.TestCase):
     def setUp(self):

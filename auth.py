@@ -20,6 +20,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = os.path.join(BASE_DIR, "storage_state.json")
 LOGIN_URL = "https://kyfw.12306.cn/otn/resources/login.html"
 CHECK_USER_URL = "https://kyfw.12306.cn/otn/login/checkUser"
+LOGOUT_URL = "https://kyfw.12306.cn/otn/login/loginOut"
 UAMTK_URL = "https://kyfw.12306.cn/passport/web/auth/uamtk"
 UAMAUTH_URL = "https://kyfw.12306.cn/otn/uamauthclient"
 HOME_URL = "https://kyfw.12306.cn/otn/view/index.html"
@@ -335,6 +336,35 @@ def load_session(allow_unknown=False):
     if session is not None and (status is True or allow_unknown):
         return session
     return None
+
+
+def logout():
+    """退出登录：尽力通知官网注销会话，删除本地登录态文件并清空内存缓存。
+
+    只清理本地，不会自动重新扫码；后台保活任务在没有登录态时只会记录失败。
+    """
+    global _SESSION_CACHE
+    with _STATE_LOCK:
+        session = (_SESSION_CACHE or {}).get("session")
+        if session is None and os.path.exists(STATE_FILE):
+            try:
+                session = cookies_to_session(_read_state())
+            except Exception:
+                session = None
+        if session is not None:
+            try:
+                session.get(LOGOUT_URL, timeout=10, headers=CHECK_HEADERS)
+            except Exception as exc:
+                log.info("通知 12306 注销失败（不影响本地退出）：%s", type(exc).__name__)
+        _SESSION_CACHE = None
+        try:
+            os.remove(STATE_FILE)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            log.warning("删除登录态文件失败：%s", type(exc).__name__)
+        _record(False, "已退出登录，需要重新扫码")
+        return True
 
 
 def _browser_login_confirmed(context):

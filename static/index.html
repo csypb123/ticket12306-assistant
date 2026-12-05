@@ -145,6 +145,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   <h1>12306 抢票控制台</h1>
   <span class="badge" id="loginBadge"><span class="dot"></span><span id="loginText">登录状态检查中</span></span>
   <button class="btn secondary" id="loginBtn">扫码登录</button>
+  <button class="btn secondary" id="logoutBtn">退出登录</button>
   <span class="spacer"></span>
   <span class="badge off" id="grabBadge"><span class="dot"></span><span id="grabText">未在抢票</span></span>
 </header>
@@ -319,6 +320,7 @@ async function refreshStatus() {
     $("loginText").title = loginTip;
     $("loginBadge").className = "badge " + (s.logged_in === true ? "on" : "off");
     $("loginBtn").disabled = s.login_running;
+    $("logoutBtn").disabled = s.login_running || s.grabbing;
     $("grabText").textContent = s.grabbing ? "抢票进行中" : "未在抢票";
     $("grabBadge").className = "badge " + (s.grabbing ? "on" : "off");
     grabbing = s.grabbing;
@@ -661,6 +663,14 @@ $("loginBtn").addEventListener("click", async () => {
   const r = await fetch("/api/login", {method: "POST"});
   const d = await r.json();
   $("loginText").textContent = d.message;
+  refreshStatus();
+});
+
+$("logoutBtn").addEventListener("click", async () => {
+  if (!confirm("确定退出 12306 登录吗？本地登录态将被清除，下次使用需重新扫码。")) return;
+  const r = await fetch("/api/logout", {method: "POST"});
+  const d = await r.json();
+  $("loginText").textContent = d.message || d.error || "";
   refreshStatus();
 });
 

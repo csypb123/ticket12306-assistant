@@ -17,8 +17,8 @@ from logging.handlers import RotatingFileHandler
 import yaml
 from flask import Flask, jsonify, request, send_from_directory
 
-from auth import (keepalive, last_result, load_session, qr_login, restore_session,
-                  save_session_state)
+from auth import (keepalive, last_result, load_session, logout, qr_login,
+                  restore_session, save_session_state)
 from grab import _grab_modes, run_grab
 from order import OrderClient
 from planner import (Requirement, air_rail_option, direct_option, filter_and_score, flight_option,
@@ -591,6 +591,19 @@ def api_login():
     threading.Thread(target=_login, daemon=True).start()
     log.info("登录窗口即将弹出，请在浏览器中扫码")
     return jsonify({"ok": True, "message": "登录窗口即将弹出，请扫码"})
+
+
+@app.post("/api/logout")
+def api_logout():
+    if STATE["login_running"]:
+        return jsonify({"error": "扫码登录进行中，请先完成或关闭登录窗口"}), 409
+    if STATE["grabbing"]:
+        return jsonify({"error": "抢票进行中，请先停止抢票再退出登录"}), 409
+    logout()
+    STATE.update(login_state=False, login_last_reason=last_result()["reason"],
+                 login_check_ts=time.time(), login_ok_ts=0.0)
+    log.info("用户退出登录，本地登录态已清除；保活任务不会自动重新扫码")
+    return jsonify({"ok": True, "message": "已退出登录，下次使用需重新扫码"})
 
 
 @app.post("/api/grab/start")
