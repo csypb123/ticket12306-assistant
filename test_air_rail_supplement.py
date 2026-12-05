@@ -100,6 +100,23 @@ class SupplementTests(unittest.TestCase):
         self.assertEqual(plans, [])
         fetch.assert_not_called()
 
+    def test_limit_keeps_shortest_waits_not_api_order(self):
+        leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
+        flights = [_flight("MU1", "2026-12-15 09:00", "2026-12-15 11:00"),   # 380 分钟
+                   _flight("MU2", "2026-12-15 13:00", "2026-12-15 15:00"),   # 140 分钟
+                   _flight("MU3", "2026-12-15 12:00", "2026-12-15 14:00")]   # 200 分钟
+        with patch("air_rail_supplement.fetch_city_flights", return_value=flights):
+            plans = find_supplement_plans(_cfg(supplement_max_flights_per_hub=2),
+                                          Requirement(), "2026-12-15", _bundle([leg]))
+        self.assertEqual([p["legs"][0]["code"] for p in plans], ["MU2", "MU3"])
+
+    def test_string_false_price_flag_means_no_price_query(self):
+        leg = _train("G7585", "2026-12-15 17:20", "2026-12-15 20:10")
+        cfg = _cfg(supplement_flight_price="false")
+        with patch("air_rail_supplement.fetch_city_flights", return_value=[]) as fetch:
+            find_supplement_plans(cfg, Requirement(), "2026-12-15", _bundle([leg]))
+        self.assertFalse(fetch.call_args.kwargs["want_price"])
+
 
 if __name__ == "__main__":
     unittest.main()
