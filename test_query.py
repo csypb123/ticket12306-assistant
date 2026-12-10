@@ -28,9 +28,9 @@ class QueryDateTests(unittest.TestCase):
         future = (datetime.date.today() + datetime.timedelta(days=PRESALE_DAYS)).isoformat()
         body = {
             "from": "沈阳", "to": "台州", "date": future,
-            "seat_prefs": ["二等座"], "transfer": False, "air_rail": False,
+            "seat_prefs": ["二等座"], "transfer": False,
         }
-        cfg = {"trip": {}, "air_rail": {}, "llm": {}}
+        cfg = {"trip": {}, "llm": {}}
         with patch.object(server, "load_config", return_value=cfg), \
                 patch.object(server, "save_config"), patch.object(server.threading, "Thread") as thread:
             response = server.app.test_client().post("/api/query", json=body)
@@ -38,25 +38,20 @@ class QueryDateTests(unittest.TestCase):
         self.assertIn("预售期", response.get_json()["error"])
         thread.assert_not_called()
 
-    def test_web_query_forwards_independent_flight_switch(self):
+    def test_web_query_forwards_transfer_thresholds(self):
         import server
 
         date = datetime.date.today().isoformat()
         body = {"from": "沈阳", "to": "台州", "date": date, "seat_prefs": ["二等座"],
-                "transfer": False, "air_rail": False, "flight": True, "min_transfer": 15,
+                "transfer": True, "min_transfer": 15,
                 "cross_min_transfer": 80, "max_wait": 300}
-        cfg = {"trip": {"min_transfer": 40}, "air_rail": {"api_key": "test"}, "llm": {}}
+        cfg = {"trip": {"min_transfer": 40}, "llm": {}}
         with patch.object(server, "load_config", return_value=cfg), \
-                patch.object(server, "save_config") as save, patch.object(server.threading, "Thread") as thread:
+                patch.object(server, "save_config"), patch.object(server.threading, "Thread") as thread:
             response = server.app.test_client().post("/api/query", json=body)
         self.assertEqual(response.status_code, 200)
         args = thread.call_args.kwargs["args"]
-        self.assertEqual(args[-3:], (False, False, True))
-        saved = save.call_args.args[0]
-        self.assertTrue(saved["air_rail"]["flight_enabled"])
-        self.assertEqual(saved["trip"]["min_transfer"], 15)
-        self.assertEqual(saved["trip"]["cross_min_transfer"], 80)
-        self.assertEqual(saved["trip"]["max_wait"], 300)
+        self.assertEqual(args[-1], True)
         self.assertEqual(args[1]["trip"]["min_transfer"], 15)
         self.assertEqual(args[1]["trip"]["cross_min_transfer"], 80)
         self.assertEqual(args[1]["trip"]["max_wait"], 300)

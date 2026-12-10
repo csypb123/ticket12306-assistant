@@ -25,12 +25,8 @@ STATUS = {
     },
     "schedule": {"enabled": True, "sale_time": "2027-01-10 08:00"},
     "standby": {"enabled": False, "deadline": ""},
-    "grab_modes": {"direct": True, "transfer": True, "air_rail": False, "flight": False},
+    "grab_modes": {"direct": True, "transfer": True},
     "ignored_count": 1,
-    "air_rail": {
-        "enabled": True, "flight_enabled": True, "has_key": True, "min_transfer": 150,
-        "from_code": "DMO", "to_code": "DMO",
-    },
 }
 
 JOB = {
@@ -51,29 +47,6 @@ JOB = {
                  "start": "11:25", "arrive": "14:40", "duration": "03:15", "seat": "二等座"},
     }],
     "transfer_total": 4,
-    "air_rail": [{
-        "option_id": "cccccccccccccccccccc", "id": "demo-only",
-        "from": "演示出发城市", "to": "演示到达城市",
-        "start": "2027-01-15 08:00", "arrive": "2027-01-15 15:30",
-        "total": 450, "total_price": 800, "reference_score": 76.2,
-        "data_source": "模拟第三方数据", "verified_12306": False, "waits": [210],
-        "legs": [
-            {"kind": "flight", "code": "DEMO001", "from": "演示机场 A",
-             "to": "演示机场 B", "start_text": "2027-01-15 08:00", "arrive_text": "2027-01-15 10:00", "seat": "演示舱位"},
-            {"kind": "train", "code": "TEST21", "from": "演示火车站 B",
-             "to": "演示到达站", "start_text": "2027-01-15 13:30", "arrive_text": "2027-01-15 15:30", "seat": "二等座"},
-        ],
-    }],
-    "air_rail_error": None,
-    "flights": [{
-        "option_id": "dddddddddddddddddddd", "flight_no": "DEMO101", "airline": "演示航空",
-        "from": "演示机场 A", "to": "演示到达机场", "from_code": "DMA", "to_code": "DMB",
-        "start": "2027-01-15 09:00", "arrive": "2027-01-15 11:10", "total": 130,
-        "base_price": 500, "tax": 50, "oil_fee": 100, "total_price": 650,
-        "cabin": "演示经济舱", "cabin_code": "D", "seat_num": 5,
-        "reference_available": True, "reference_score": 89.5, "stop": False,
-    }],
-    "flight_error": None,
     "transfer_budget_filtered": 0,
     "transfer_min_price": None,
 }
@@ -115,10 +88,8 @@ def main():
             page.route("**/api/job/demo", lambda route: fulfill(route, JOB))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="networkidle")
             page.check("#transferEnabled")
-            page.check("#airRailEnabled")
-            page.check("#flightEnabled")
             page.click("#queryBtn")
-            page.wait_for_function("document.querySelectorAll('#results .train').length === 4")
+            page.wait_for_function("document.querySelectorAll('#results .train').length === 2")
             page.wait_for_timeout(300)
             # 控制台默认左右分栏各自滚动、整页不滚动；截图要整页高度，先临时解除固定高度。
             page.add_style_tag(content="""
@@ -130,11 +101,6 @@ def main():
             page.wait_for_timeout(100)
             page.screenshot(path=str(IMAGES / "01-console-demo.png"), full_page=True)
             page.locator("#results").screenshot(path=str(IMAGES / "02-results-demo.png"))
-            page.uncheck("#airRailEnabled")
-            assert page.locator("#airRailFields").is_visible()
-            assert page.locator("#airRailOnlyFields").is_hidden()
-            assert page.locator("#flightQueryNotice").is_visible()
-            page.check("#airRailEnabled")
             assert not errors, "\n".join(errors)
             resources = page.evaluate("performance.getEntriesByType('resource').length")
             print(f"已生成 2 张纯模拟演示截图；浏览器零错误，资源请求 {resources} 个")

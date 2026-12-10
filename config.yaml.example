@@ -16,7 +16,6 @@ trip:
   cross_min_transfer: 90        # 跨站最短换乘；调低后需自行预留接驳、安检时间
   max_wait: 180                 # 中转最长等待（分钟）
   transfer_refresh_seconds: 120
-  allow_air_rail: false       # 旧版兼容字段；空铁永远只作第三方参考
 
 query:
   min_interval: 3
@@ -47,39 +46,6 @@ notify:
     enabled: false
     sendkey: ""
 
-air_rail:
-  enabled: false              # 查询页“空铁联运”开关
-  flight_enabled: false       # 查询页“纯机票（直飞）”开关
-  api_key: ""                 # 空铁与机票共用，GET /api/config 不回显
-  from_code: ""               # 可留空自动识别；失败时填 IATA 城市码
-  to_code: ""
-  min_transfer: 150
-  max_wait: 720
-  lookback_days: 1            # 额外回看的 depdate 天数；接口一次只回 100 条且覆盖 3 天，
-                              # 1 = 目标日再查前一天（共 2 次计费），0 = 只查 1 次
-  refresh_seconds: 300
-  flight_refresh_seconds: 300 # 每次刷新调用航班和报价两个计费工具
-  flight_limit: 100
-  official_carriers: []            # 12306 直连承运人白名单；空表示用内置默认（MU FM CA CZ 9C 3U MF）
-  hide_non_official_carrier: true  # 非白名单承运人方案默认丢弃；false 时保留并标红
-  limit: 100
-  supplement_hubs: false              # 枢纽机场补齐（自建组合，非 12306 联程），默认关；
-                                      # 关 = 零额外计费调用，开 = 每个枢纽城市查一次航班（约 50 积分/城）
-  supplement_flight_price: true       # 补齐时是否再查航班报价，默认 true；
-                                      # 每城再加 25 积分，置 false 则每城只花 50 积分，卡片显示「价格需下单前复核」
-  supplement_max_flights_per_hub: 10  # 每城最多几个航班参与配对，默认 10；
-                                      # 只影响产出条数，不影响积分（航班查询按次计费）
-  supplement_trains_per_flight: 3     # 每个航班最多配几趟车（按等待从近到远），默认 3
-  supplement_max_plans_per_hub: 60    # 每个枢纽城最多产出几条组合，默认 60（兜底）
-  supplement_query_trains: true       # 车次是否用 12306 直达接口现查，默认 true；
-                                      # false = 只用上游给的车次段（通常只有 1 条）
-  supplement_train_cache_seconds: 600 # 12306 车次结果缓存秒数，默认 600；命中不重复请求
-  supplement_cross_city_buffer: 90    # 通用接驳缓冲（分钟，机场与车站不同名时生效），默认 90；
-                                      # 控制台“接驳缓冲”输入框直接改这一项，会写回配置文件
-  supplement_same_hub_buffer: 45      # 机场与车站同名（如虹桥机场到上海虹桥站）的接驳缓冲，默认 45 分钟
-  supplement_refresh_seconds: 900     # 补齐刷新间隔，等同航班结果缓存秒数，默认 900；
-                                      # 缓存命中不重复计费，调小会按比例增加积分消耗
-
 llm:
   api_key: ""
   base_url: "https://api.example.com/v1"
@@ -88,8 +54,6 @@ llm:
 grab_modes:
   direct: true
   transfer: false
-  air_rail: false             # 只发送参考通知，绝不购买任何一段
-  flight: false               # 纯机票只监控和通知，绝不提交订单
 
 contacts: []                  # 由“同步 12306 联系人”写入姓名
 passengers: []                # 只选本次乘车人，例如 [{name: "乘车人姓名"}]

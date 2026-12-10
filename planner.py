@@ -214,25 +214,6 @@ def transfer_option(plan):
     }
 
 
-def air_rail_option(plan):
-    start = plan["start"]
-    return {
-        "kind": "air_rail", "plan": plan, "duration": plan["total"],
-        "start_minutes": int(start[11:13]) * 60 + int(start[14:16]),
-        "price": plan.get("total_price"), "seat_rank": 0,
-    }
-
-
-def flight_option(plan):
-    """纯机票只在第三方机票集合内部排序，不进入官方火车候选。"""
-    start = plan["start"]
-    return {
-        "kind": "flight", "plan": plan, "duration": plan["total"],
-        "start_minutes": int(start[11:13]) * 60 + int(start[14:16]),
-        "price": plan.get("total_price"), "seat_rank": 0,
-    }
-
-
 def option_identity(option, date):
     """生成具体日期、具体组合的稳定性 ID，用于忽略与恢复，不含个人信息。"""
     kind = option["kind"]
@@ -244,22 +225,14 @@ def option_identity(option, date):
         parts = [plan.get("hub", "")]
         for leg in (plan["leg1"], plan["leg2"]):
             parts.extend([leg.code, leg.from_station, leg.to_station, leg.start_time, leg.arrive_time])
-    elif kind == "flight":
-        plan = option["plan"]
-        parts = [plan.get("flight_no", ""), plan.get("from", ""), plan.get("to", ""),
-                 plan.get("start", ""), plan.get("arrive", "")]
     else:
-        plan = option["plan"]
-        parts = [plan.get("start", ""), plan.get("arrive", "")]
-        for leg in plan.get("legs", []):
-            parts.extend([leg.get("kind", ""), leg.get("code", ""), leg.get("from", ""),
-                          leg.get("to", ""), leg.get("start_text", ""), leg.get("arrive_text", "")])
+        raise ValueError(f"未知方案类型: {kind}")
     raw = "|".join([str(date), kind, *map(str, parts)])
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
 
 
 def rank_mixed_options(options, req):
-    """在同一候选集合内按性价比排序，调用方负责区分官方火车与第三方参考。
+    """在同一候选集合内按性价比排序；调用方只传入官方火车候选。
 
     耗时 50 分、合计价格 30 分、出发时间偏好 10 分、席别偏好 10 分。
     价格缺失时给中性 15 分并在结果中标记，不把未知价格当成免费。

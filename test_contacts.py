@@ -18,7 +18,7 @@ class ContactTests(unittest.TestCase):
         self.config_patch = patch.object(server, "CONFIG_PATH", self.config_path)
         self.config_patch.start()
         server.save_config({
-            "trip": {}, "schedule": {}, "standby": {}, "air_rail": {},
+            "trip": {}, "schedule": {}, "standby": {},
             "contacts": [], "passengers": [{"name": "已选甲"}, {"name": "已失效"}],
         })
         self.client = server.app.test_client()
@@ -78,13 +78,12 @@ class ContactTests(unittest.TestCase):
             data = self.client.get("/api/status").get_json()
         self.assertEqual(len(data["contacts"]), 3)
         self.assertEqual(data["passengers"], ["已选甲", "已失效"])
-        self.assertEqual(data["grab_modes"],
-                         {"direct": True, "transfer": False, "air_rail": False, "flight": False})
+        self.assertEqual(data["grab_modes"], {"direct": True, "transfer": False})
 
     def test_grab_start_rejects_empty_modes_without_starting_thread(self):
         with patch("server.run_grab") as run:
             response = self.client.post("/api/grab/start", json={
-                "grab_modes": {"direct": False, "transfer": False, "air_rail": False}
+                "grab_modes": {"direct": False, "transfer": False}
             })
         self.assertEqual(response.status_code, 400)
         self.assertIn("至少选择一种", response.get_json()["error"])

@@ -132,14 +132,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 }
 .chip.price { background: var(--accent-soft); color: var(--accent); }
 .empty { color: var(--ink-2); font-size: 0.88rem; padding: 24px 0; text-align: center; }
-.supplement-error { font-size: 0.85rem; color: var(--err); }
-.supplement-foot { grid-column: 1 / -1; font-size: 0.78rem; color: var(--ink-2); }
-.supplement-trains { grid-column: 1 / -1; display: grid; gap: 4px; margin: 4px 0 2px; }
-.supp-train {
-  display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline;
-  font-size: 0.82rem; color: var(--ink-2); font-variant-numeric: tabular-nums;
-}
-.supp-train-no { font-weight: 700; color: var(--ink); }
 .logbox {
   background: oklch(0.22 0.02 250); color: oklch(0.88 0.02 250);
   border-radius: 8px; padding: 12px; height: 320px; overflow-y: auto;
@@ -223,42 +215,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
         <div class="field"><label for="maxTransfer">最长等待（分钟）</label><input type="number" id="maxTransfer" value="180" min="15" max="1440"></div>
         <p class="hint">跨站默认 90 分钟；调低后需自行预留市内交通、安检与进站时间。三项都会实际参与查询与抢票筛选。</p>
       </div>
-      <div class="field">
-        <div class="checks">
-          <label><input type="checkbox" id="airRailEnabled">包含空铁联运（航班＋火车）</label>
-          <label><input type="checkbox" id="flightEnabled">包含纯机票（直飞）</label>
-        </div>
-        <p class="hint">官方火车直达与中转统一评分；空铁和纯机票分别在各自集合内排序，均不与官方火车混排。</p>
-      </div>
-      <div id="airRailFields" hidden>
-        <div class="field">
-          <label for="airRailKey">飞常准 API Key（空铁与机票共用，仅保存到本机）</label>
-          <input type="password" id="airRailKey" autocomplete="off" placeholder="注册后在 API Keys 页面创建">
-          <p class="hint"><a href="https://ai.variflight.com/keys" target="_blank" rel="noopener noreferrer">申请飞常准密钥</a>；空铁每次 25 积分，纯机票每次调用航班 50 积分／页＋报价 25 积分。抢票时默认每 5 分钟最多刷新一次。</p>
-        </div>
-        <div class="row">
-          <div class="field"><label for="airRailFromCode">出发城市 IATA 码（可留空自动识别）</label><input type="text" id="airRailFromCode" maxlength="3" placeholder="如 SHE"></div>
-          <div class="field"><label for="airRailToCode">到达城市 IATA 码（可留空自动识别）</label><input type="text" id="airRailToCode" maxlength="3" placeholder="如 HYN"></div>
-        </div>
-        <div id="airRailOnlyFields">
-          <div class="field">
-            <label for="airRailMinTransfer">空铁最短衔接（分钟，默认 150）</label>
-            <input type="number" id="airRailMinTransfer" value="150" min="90" max="720">
-          </div>
-          <div class="field">
-            <div class="checks">
-              <label><input type="checkbox" id="supplementHubs">枢纽机场补齐（自建组合）</label>
-            </div>
-          </div>
-          <div class="field">
-            <label for="supplementBuffer">接驳缓冲（分钟，默认 90）</label>
-            <input type="number" id="supplementBuffer" value="90" min="30" max="600">
-          </div>
-          <p class="hint">补齐把上游没配的机场（如浦东）补进来，火车段沿用上游车次、不查 12306；不参与排名，也不会自动下单。默认关闭，开启后每个枢纽城市每轮约 50＋25 积分（缓存 900 秒）。接驳缓冲对所有“机场与车站不同名”的换乘生效，机场与车站同名（如虹桥）固定 45 分钟。</p>
-          <p class="hint">空铁未核验 12306 是否可售；只有 App 中存在完全相同的组合时才可继续人工核对，脚本不会购买任何一段。</p>
-        </div>
-        <p class="hint" id="flightQueryNotice" hidden>纯机票是第三方直飞航班与报价参考。票面价、机建和燃油分别展示；库存与最终费用须在航司或销售平台复核，脚本不会购买机票。</p>
-      </div>
       <button class="btn block" id="queryBtn">查询并推荐方案</button>
       <p class="hint" id="queryHint"></p>
     </section>
@@ -266,14 +222,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
     <section class="panel">
       <h2><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 3v18M5 3h13l-3 5 3 5H5"/></svg>抢票任务</h2>
       <div class="field">
-        <label>抢票与参考监控类型（至少选择一种）</label>
+        <label>抢票类型（至少选择一种）</label>
         <div class="checks">
           <label><input type="checkbox" id="grabDirectEnabled" checked>直达（自动下单）</label>
           <label><input type="checkbox" id="grabTransferEnabled">火车中转（自动下单）</label>
-          <label><input type="checkbox" id="grabAirRailEnabled">空铁联运（第三方参考，仅通知）</label>
-          <label><input type="checkbox" id="grabFlightEnabled">纯机票（第三方参考，仅通知）</label>
         </div>
-        <p class="hint">这里只控制抢票行为；上方开关只控制查询展示。直达与火车中转按综合评分依次尝试；空铁与纯机票只发送第三方参考通知，均不自动下单。只开第三方参考时不需要登录或选择乘车人。</p>
+        <p class="hint">这里只控制抢票行为；上方开关只控制查询展示。直达与火车中转统一评分后依次尝试。</p>
       </div>
       <div class="field" id="ignoredField" hidden>
         <button class="btn secondary block" id="restoreIgnoredBtn" type="button">恢复全部忽略方案</button>
@@ -324,7 +278,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 <script>
 const $ = id => document.getElementById(id);
 const SEATS = ["二等座", "一等座", "商务座", "硬卧", "软卧", "硬座", "无座"];
-let logSeq = 0, grabbing = false, querying = false, hasAirRailKey = false;
+let logSeq = 0, grabbing = false, querying = false;
 
 SEATS.forEach((s, i) => {
   const label = document.createElement("label");
@@ -385,7 +339,6 @@ async function refreshStatus() {
         $("passengerChecks").appendChild(empty);
       }
     }
-    if (s.air_rail) hasAirRailKey = s.air_rail.has_key;
     if (!refreshStatus.filled) {
       refreshStatus.filled = true;
       if (s.trip.from) $("fromStation").value = s.trip.from;
@@ -410,21 +363,7 @@ async function refreshStatus() {
       if (s.grab_modes) {
         $("grabDirectEnabled").checked = s.grab_modes.direct;
         $("grabTransferEnabled").checked = s.grab_modes.transfer;
-        $("grabAirRailEnabled").checked = s.grab_modes.air_rail;
-        $("grabFlightEnabled").checked = Boolean(s.grab_modes.flight);
       }
-      if (s.air_rail) {
-        $("airRailEnabled").checked = s.air_rail.enabled;
-        $("flightEnabled").checked = Boolean(s.air_rail.flight_enabled);
-        updateThirdPartyFields();
-        $("airRailMinTransfer").value = s.air_rail.min_transfer;
-        $("airRailFromCode").value = s.air_rail.from_code;
-        $("airRailToCode").value = s.air_rail.to_code;
-        $("supplementHubs").checked = Boolean(s.air_rail.supplement_hubs);
-        $("supplementBuffer").value =
-          s.air_rail.supplement_buffer != null ? s.air_rail.supplement_buffer : 90;
-      }
-      $("airRailKey").placeholder = hasAirRailKey ? "已保存，留空保持不变" : "注册后在 API Keys 页面创建";
     }
   } catch (e) { /* 服务未就绪时下轮重试 */ }
 }
@@ -454,8 +393,8 @@ async function startQuery(withText) {
   querying = true;
   const btns = [$("queryBtn"), $("askBtn")];
   btns.forEach(b => { b.disabled = true; });
-  $("queryHint").textContent = "正在并行查询火车、票价和已启用的第三方参考…";
-  $("results").innerHTML = '<div class="empty"><span class="spinner"></span> 正在查询，官方火车、空铁与纯机票分组处理…</div>';
+  $("queryHint").textContent = "正在查询火车与票价…";
+  $("results").innerHTML = '<div class="empty"><span class="spinner"></span> 正在查询，直达与火车中转分组处理…</div>';
   const body = {
     from: $("fromStation").value.trim(), to: $("toStation").value.trim(),
     date: $("tripDate").value, budget: Number($("budget").value) || 0,
@@ -465,22 +404,12 @@ async function startQuery(withText) {
     min_transfer: Number($("minTransfer").value) || 40,
     cross_min_transfer: Number($("crossTransfer").value) || 90,
     max_wait: Number($("maxTransfer").value) || 180,
-    air_rail: $("airRailEnabled").checked,
-    flight: $("flightEnabled").checked,
-    air_rail_min_transfer: Number($("airRailMinTransfer").value) || 150,
-    air_rail_from_code: $("airRailFromCode").value.trim().toUpperCase(),
-    air_rail_to_code: $("airRailToCode").value.trim().toUpperCase(),
-    supplement_hubs: $("supplementHubs").checked,
-    supplement_buffer: Number($("supplementBuffer").value) || 90,
   };
-  const key = $("airRailKey").value.trim();
-  if (key) body.air_rail_key = key;
   if (withText) body.text = $("askText").value.trim();
   try {
     const r = await fetch("/api/query", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "查询请求失败");
-    if (key) { $("airRailKey").value = ""; hasAirRailKey = true; $("airRailKey").placeholder = "已保存，留空保持不变"; }
     pollJob(d.job_id);
   } catch (e) {
     $("results").textContent = e.message;
@@ -497,11 +426,7 @@ async function pollJob(jobId) {
       renderResults(job);
       querying = false;
       $("queryBtn").disabled = $("askBtn").disabled = false;
-      const airCount = (job.air_rail || []).length;
-      const flightCount = (job.flights || []).length;
-      $("queryHint").textContent = `直达 ${job.results.length}，火车中转 ${(job.transfers || []).length}；官方火车统一评分` +
-        (airCount ? `；空铁参考 ${airCount}` : "") + (flightCount ? `；纯机票参考 ${flightCount}` : "") +
-        ((airCount || flightCount) ? "（第三方均不参与官方火车排名）" : "");
+      $("queryHint").textContent = `直达 ${job.results.length}，火车中转 ${(job.transfers || []).length}；官方火车统一评分`;
     } else if (job.status === "error") {
       $("results").textContent = "查询失败：" + (job.error || "未知错误");
       querying = false;
@@ -569,186 +494,10 @@ function renderTransfers(box, transfers, total = 0) {
     box.appendChild(card);
   });
 }
-function renderAirRail(box, plans, error) {
-  if (error) {
-    const warning = document.createElement("div");
-    warning.className = "warning";
-    warning.textContent = "空铁查询：" + error;
-    box.appendChild(warning);
-  }
-  if (!plans || !plans.length) return;
-  sectionTitle(box, `第三方空铁参考（${plans.length} 个，未核验 12306 可售，不会自动下单）：`);
-  const notice = document.createElement("div");
-  notice.className = "warning";
-  notice.textContent = "以下来自飞常准 Tripmatch，不代表铁路 12306 出售相同联程产品，也不参与官方火车最优排名。请先在 12306 App 找到完全相同的日期、航班和车次；查不到就直接忽略，不要分开购买任何一段。这条接口单次最多返回 100 条、覆盖出发日~+2 天、每个中转城市只配同城机场，条数天然偏少；想补更多机场请看下方「自建组合」。";
-  box.appendChild(notice);
-  plans.forEach(p => {
-    const card = document.createElement("div");
-    card.className = "train";
-    const priceText = p.total_price !== null ? "第三方参考合计 ¥" + p.total_price.toFixed(1) : "合计价格需人工复核";
-    card.innerHTML = `
-      <div><div class="code"></div><div class="route"></div></div>
-      <div><div class="times"></div><div class="meta"></div></div>
-      <div class="score">参考方案<small>内部参考分 ${p.reference_score} · ${fmtMin(p.total)}</small></div>
-      <div class="seat-chips"><span class="chip">未核验 12306 可售</span><span class="chip">衔接 ${p.waits.join(" / ")} 分钟</span><span class="chip price">${priceText}</span></div>`;
-    card.querySelector(".code").textContent = p.legs.map(l => l.code).join(" + ");
-    card.querySelector(".route").textContent = (p.from || "出发地") + " → " + (p.to || "目的地");
-    card.querySelector(".times").textContent = p.start + " 出发 → " + p.arrive + " 到达";
-    card.querySelector(".meta").textContent = p.legs.map((l, i) =>
-      `第${i + 1}程${l.kind === "flight" ? "航班" : "火车"} ${l.code} ${l.start_text}-${l.arrive_text} ${l.from}→${l.to}${l.seat ? " " + l.seat : ""}`
-    ).join("；");
-    addIgnoreButton(card, p.option_id);
-    box.appendChild(card);
-  });
-}
-function renderSupplement(box, plans, error) {
-  if (error) {
-    const warning = document.createElement("div");
-    warning.className = "supplement-error";
-    warning.textContent = "自建组合补齐失败：" + error;
-    box.appendChild(warning);
-  }
-  if (!plans || !plans.length) return;
-  const groups = groupSupplementPlans(plans);
-  sectionTitle(box, `自建组合 · 非 12306 联程产品（${groups.length} 个航班 · ${plans.length} 个组合，不参与排名，不会自动下单）：`);
-  groups.forEach(group => {
-    const flight = group.flight;
-    const card = document.createElement("div");
-    card.className = "train";
-    const priceText = group.price != null ? "¥" + Number(group.price).toFixed(1) : "价格需下单前复核";
-    card.innerHTML = `
-      <div><div class="code"></div><div class="route"></div></div>
-      <div><div class="times"></div><div class="meta"></div></div>
-      <div class="score">${priceText}<small>参考价</small></div>
-      <div class="seat-chips"></div>
-      <div class="supplement-trains"></div>
-      <div class="supplement-foot"></div>`;
-    card.querySelector(".code").textContent = flight.code || "航班号待复核";
-    card.querySelector(".route").textContent =
-      `${flight.from || "出发机场"} → ${group.hub_airport || flight.to || "到达机场"}`;
-    card.querySelector(".times").textContent =
-      `${flight.start_text || ""} 起飞 → ${flight.arrive_text || ""} 落地`;
-    card.querySelector(".meta").textContent =
-      `可选车次 ${group.plans.length} 趟，按落地后等待从近到远排列；火车段需另行核对`;
-    const chipBox = card.querySelector(".seat-chips");
-    const chips = Array.from(new Set(group.plans.map(p => p.buffer_minutes).filter(b => b != null)))
-      .map(minutes => `接驳 ${minutes} 分钟`)
-      .concat(Array.from(new Set(group.plans.flatMap(p => (p.carrier_labels || []).filter(Boolean)))));
-    chips.forEach(text => {
-      const chip = document.createElement("span");
-      chip.className = "chip";
-      chip.textContent = text;
-      chipBox.appendChild(chip);
-    });
-    const trainBox = card.querySelector(".supplement-trains");
-    group.plans.forEach(p => {
-      const train = (p.legs || [])[1] || {};
-      const row = document.createElement("div");
-      row.className = "supp-train";
-      const code = document.createElement("span");
-      code.className = "supp-train-no";
-      code.textContent = train.code || "车次待复核";
-      const times = document.createElement("span");
-      times.textContent =
-        `${p.board_station || train.from || "上车车站"} ${train.start_text || ""} 发车 → ${p.arrive || train.arrive_text || ""} 到达`;
-      const wait = document.createElement("span");
-      wait.textContent = `等待 ${(p.waits || []).join(" / ")} 分钟`;
-      row.append(code, times, wait);
-      trainBox.appendChild(row);
-    });
-    const source = group.trainSource;
-    card.querySelector(".supplement-foot").textContent = source === "12306"
-      ? "车次来自 12306 实时查询（非联程产品），火车票价格与余票请到 12306 核对"
-      : source === "upstream"
-        ? "车次沿用上游，未补全；请到 12306 App 核对是否为同一联程产品"
-        : "部分车次来自 12306 实时查询、部分沿用上游；请到 12306 App 核对是否为同一联程产品";
-    box.appendChild(card);
-  });
-}
-function supplementPlanKey(p) {
-  const flight = (p.legs || [])[0] || {};
-  return [flight.code || "", flight.start_text || "", p.hub_airport || flight.to || ""].join("|");
-}
-function groupSupplementPlans(plans) {
-  const groups = new Map();
-  (plans || []).forEach(p => {
-    const key = supplementPlanKey(p);
-    let group = groups.get(key);
-    if (!group) {
-      const flight = (p.legs || [])[0] || {};
-      group = { key, flight, plans: [], price: null, hub_airport: p.hub_airport || flight.to || "" };
-      groups.set(key, group);
-    }
-    if (group.price == null && p.total_price != null) group.price = p.total_price;
-    group.plans.push(p);
-  });
-  const list = Array.from(groups.values());
-  list.forEach(group => {
-    group.plans.sort((a, b) => ((a.waits || [])[0] || 0) - ((b.waits || [])[0] || 0));
-    const sources = new Set(group.plans.map(p => p.train_source));
-    group.trainSource = sources.size === 1 ? [...sources][0] : "mixed";
-  });
-  list.sort((a, b) => ((a.plans[0].waits || [])[0] || 0) - ((b.plans[0].waits || [])[0] || 0));
-  return list;
-}
-function renderFlights(box, plans, error) {
-  if (error) {
-    const warning = document.createElement("div");
-    warning.className = "warning";
-    warning.textContent = "纯机票查询：" + error;
-    box.appendChild(warning);
-  }
-  if (!plans || !plans.length) return;
-  sectionTitle(box, `第三方纯机票参考（${plans.length} 个直飞航班，不会自动下单）：`);
-  const notice = document.createElement("div");
-  notice.className = "warning";
-  notice.textContent = "以下来自飞常准，不含中转联程机票。票价、机建燃油和剩余座位只是查询时参考，不构成锁座或出票保证；请按相同日期与航班号到航司或合规销售平台复核。";
-  box.appendChild(notice);
-  plans.forEach(p => {
-    const card = document.createElement("div");
-    card.className = "train";
-    const chips = [];
-    if (p.cabin) chips.push(`${p.cabin} ${p.cabin_code || ""}`.trim());
-    if (p.reference_available) chips.push(`第三方余票 ${p.seat_num}`);
-    else chips.push("暂无可售舱位或库存待复核");
-    if (p.stop) chips.push(`含经停 ${p.stop_city || "（城市待复核）"}`);
-    card.innerHTML = `
-      <div><div class="code"></div><div class="route"></div></div>
-      <div><div class="times"></div><div class="meta"></div></div>
-      <div class="score">机票参考<small>内部参考分 ${p.reference_score} · ${fmtMin(p.total)}</small></div>
-      <div class="seat-chips"></div>`;
-    card.querySelector(".code").textContent = p.flight_no + (p.airline ? ` · ${p.airline}` : "");
-    card.querySelector(".route").textContent = `${p.from || p.from_code} → ${p.to || p.to_code}`;
-    card.querySelector(".times").textContent = `${p.start} 起飞 → ${p.arrive} 到达`;
-    const priceParts = [];
-    if (p.base_price !== null) priceParts.push(`票面 ¥${p.base_price}`);
-    if (p.tax !== null) priceParts.push(`机建 ¥${p.tax}`);
-    if (p.oil_fee !== null) priceParts.push(`燃油 ¥${p.oil_fee}`);
-    if (p.total_price !== null) priceParts.push(`参考合计 ¥${p.total_price}`);
-    else priceParts.push("合计待复核");
-    card.querySelector(".meta").textContent = priceParts.join("＋") + "；实际总价、行李和退改规则以销售页为准";
-    const chipBox = card.querySelector(".seat-chips");
-    chips.forEach(text => {
-      const chip = document.createElement("span");
-      chip.className = "chip";
-      chip.textContent = text;
-      chipBox.appendChild(chip);
-    });
-    if (p.total_price !== null) {
-      const price = document.createElement("span");
-      price.className = "chip price";
-      price.textContent = `含税费参考 ¥${p.total_price}`;
-      chipBox.appendChild(price);
-    }
-    addIgnoreButton(card, p.option_id);
-    box.appendChild(card);
-  });
-}
 function renderResults(job) {
   const box = $("results");
   box.innerHTML = "";
-  if (!job.results.length && !(job.transfers || []).length && !(job.air_rail || []).length &&
-      !(job.flights || []).length && !(job.air_rail_supplement || []).length && !job.transfer_budget_filtered) {
+  if (!job.results.length && !(job.transfers || []).length && !job.transfer_budget_filtered) {
     box.innerHTML = '<div class="empty">无符合条件的方案（可能无票、预算不足或衔接时间不足）</div>';
   }
   if (job.transfer_budget_filtered) {
@@ -783,9 +532,6 @@ function renderResults(job) {
     box.appendChild(card);
   });
   renderTransfers(box, job.transfers, job.transfer_total);
-  renderSupplement(box, job.air_rail_supplement, job.air_rail_supplement_error);
-  renderAirRail(box, job.air_rail, job.air_rail_error);
-  renderFlights(box, job.flights, job.flight_error);
 }
 
 // ---------- 登录 ----------
@@ -835,17 +581,12 @@ $("grabStartBtn").addEventListener("click", async () => {
   const grabModes = {
     direct: $("grabDirectEnabled").checked,
     transfer: $("grabTransferEnabled").checked,
-    air_rail: $("grabAirRailEnabled").checked,
-    flight: $("grabFlightEnabled").checked,
   };
-  const officialEnabled = grabModes.direct || grabModes.transfer;
-  if (officialEnabled && !names.length) { alert("自动购买火车票前，请至少选择一位乘车人"); return; }
-  if (!Object.values(grabModes).some(Boolean)) { alert("请至少选择一种抢票或参考监控类型"); return; }
+  if (!names.length) { alert("自动购买火车票前，请至少选择一位乘车人"); return; }
+  if (!Object.values(grabModes).some(Boolean)) { alert("请至少选择一种抢票类型：直达或火车中转"); return; }
   if ($("scheduleEnabled").checked && !$("saleTime").value) { alert("预约模式需要填写起售时间"); return; }
-  if ((grabModes.air_rail || grabModes.flight) && !hasAirRailKey) { alert("启用空铁或机票前，请先填写 API Key 并查询一次以保存"); return; }
-  const enabledNames = [grabModes.direct ? "直达" : "", grabModes.transfer ? "火车中转" : "",
-    grabModes.air_rail ? "空铁联运（只通知）" : "", grabModes.flight ? "纯机票（只通知）" : ""].filter(Boolean);
-  if (!confirm(`确认开始？本次启用：${enabledNames.join("、")}。直达和火车中转按综合评分尝试；空铁与纯机票只通知第三方参考，均不下单。`)) return;
+  const enabledNames = [grabModes.direct ? "直达" : "", grabModes.transfer ? "火车中转" : ""].filter(Boolean);
+  if (!confirm(`确认开始？本次启用：${enabledNames.join("、")}。直达与火车中转统一评分后依次尝试，停在支付前。`)) return;
   const body = {
     passengers: names.map(n => ({name: n})),
     grab_modes: grabModes,
@@ -858,8 +599,6 @@ $("grabStartBtn").addEventListener("click", async () => {
       min_transfer: Number($("minTransfer").value) || 40,
       cross_min_transfer: Number($("crossTransfer").value) || 90,
       max_wait: Number($("maxTransfer").value) || 180,
-      allow_air_rail: $("airRailEnabled").checked,
-      allow_flight: $("flightEnabled").checked,
     },
     schedule: {enabled: $("scheduleEnabled").checked, sale_time: fmtLocal($("saleTime").value)},
     standby: {enabled: $("standbyEnabled").checked, deadline: fmtLocal($("deadline").value)},
@@ -882,16 +621,7 @@ $("restoreIgnoredBtn").addEventListener("click", async () => {
   alert("已恢复全部忽略方案，请重新查询。");
 });
 
-function updateThirdPartyFields() {
-  const air = $("airRailEnabled").checked;
-  const flight = $("flightEnabled").checked;
-  $("airRailFields").hidden = !(air || flight);
-  $("airRailOnlyFields").hidden = !air;
-  $("flightQueryNotice").hidden = !flight;
-}
 $("transferEnabled").addEventListener("change", e => { $("minTransferField").hidden = !e.target.checked; });
-$("airRailEnabled").addEventListener("change", updateThirdPartyFields);
-$("flightEnabled").addEventListener("change", updateThirdPartyFields);
 $("queryBtn").addEventListener("click", () => startQuery(false));
 $("askBtn").addEventListener("click", () => {
   if (!$("askText").value.trim()) { alert("请先输入需求描述"); return; }
